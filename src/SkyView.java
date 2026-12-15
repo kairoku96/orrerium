@@ -103,6 +103,8 @@ final class SkyView {
     SkyView(Host host) {
         this.host = host;
         loadLocation();
+        // Build the sky's scattering tables and load the star files while the view opens.
+        Thread.ofVirtual().start(() -> { GroundSky.nightLuminance(); SkyLight.get(); });
     }
 
     // ---------------------------------------------------------------- per-frame geometry
@@ -259,8 +261,11 @@ final class SkyView {
         moonAltDeg = Math.toDegrees(objs.get(1).alt);
         moonIllum = (1 + Math.cos(objs.get(1).phaseAngle)) / 2;
         sunVisible = 1 - discOverlap(objs.get(0), objs.get(1));
-        limitMag = limitingMagnitude();
+        if (!probing) limitMag = limitingMagnitude();
     }
+
+    /** Set while {@link #trueAltitude} borrows the frame pipeline for another time (no sky is computed then). */
+    private boolean probing;
 
     /**
      * Fraction of body {@code a}'s disc hidden behind body {@code b} (circle–circle overlap
@@ -301,10 +306,13 @@ final class SkyView {
     }
 
     /**
-     * Faintest magnitude visible against the current sky: ~6.3 on a dark night, brightening
-     * through twilight to about −4.5 in daylight (only Venus, the Moon and the Sun survive),
-     * and a little worse under a bright Moon. Narrow fields act like optical aid (+~2.5 mag
-     * per 10× in field width), which lets the planets' fainter moons appear when zoomed in.
+     * Faintest magnitude visible against the current sky, from its brightness: Crumey's (2014)
+     * threshold for a point source, ~6.2 under a dark sky, through twilight to about −4 in
+     * daylight; a bright Moon or an eclipse change the sky and so the limit. This is against the
+     * sky as a whole (its hemisphere mean); each star is then held to the sky right behind it
+     * ({@link #limitDelta}), so stars by a bright horizon go first. Narrow fields act like
+     * optical aid (+~2.5 mag per 10× in field width), which lets the planets' fainter moons
+     * appear when zoomed in.
      */
     private double limitingMagnitude() { return withOptics(skyLimit()); }
 
@@ -327,21 +335,76 @@ final class SkyView {
         return adaptedLimit;
     }
 
-    /** The faintest magnitude the sky itself allows the naked eye: twilight, an eclipse, the Moon, a lesson's light pollution. */
+    /** The faintest magnitude the sky itself allows the naked eye: its brightness (GroundSky), or a lesson's light pollution. */
     private double skyLimit() {
-        double s = sunAltDeg, L;
-        if (s <= -18) L = 6.3;
-        else if (s <= -12) L = 6.3 - (s + 18) / 6 * 0.8;
-        else if (s <= -6) L = 5.5 - (s + 12) / 6 * 2.5;
-        else if (s <= 0) L = 3.0 - (s + 6) / 6 * 4.0;
-        else L = -1.0 - Math.min(1, s / 8) * 3.5;
-        // During a solar eclipse the daylight sky dims with the visible part of the Sun:
-        // at totality the brighter stars and planets come out (it's like deep twilight).
-        if (s > -6 && sunVisible < 1) L = Math.min(6.3, L - 2.5 * Math.log10(Math.max(sunVisible, 2e-3)));
-        if (moonAltDeg > 0 && s < -6) L -= 1.2 * moonIllum * Math.sin(Math.toRadians(moonAltDeg));
-        if (!Double.isNaN(limitOverride)) L = limitOverride;
-        return L;
+        if (!Double.isNaN(limitOverride)) return limitOverride;
+        return GroundSky.limitingMagnitude(Math.max(groundSky().hemisphere, SPACE_SKY));
     }
+
+    /**
+     * Luminance (I/F) of the sky with no air, the floor of the eye's background: starlight and
+     * zodiacal light, ~23 V mag/arcsec² (Leinert et al. 1998).
+     */
+    private static final double SPACE_SKY = Math.pow(10, -0.4 * (23.0 - SkyLight.WHITE_MAG));
+
+    // The sky's light for this frame (GroundSky), and the limit against it in each direction.
+    private GroundSky.Sky gsky;
+    private String gskyKey = "";
+    private float[] limGrid;
+    private double limRef, limDeltaMin, limDeltaMax, skyExposure;
+
+    /** The sky lit by the Sun, the Moon and the airglow now (recomputed when they move). */
+    private GroundSky.Sky groundSky() {
+        Obj sun = objs.get(0), moon = objs.get(1);
+        double[] sd = enuDir(sun.az, sun.alt), md = enuDir(moon.az, moon.alt);
+        double sunIrr = Math.pow(10, -0.4 * (sun.mag + 26.74)), moonIrr = Math.pow(10, -0.4 * (moon.mag + 26.74));
+        GroundSky.Eclipse e = new GroundSky.Eclipse(md, moon.distAU * AU_KM / GroundSky.R_KM, moon.radiusKm / GroundSky.R_KM,
+                sd, Math.asin(Math.min(1, sun.radiusKm / (sun.distAU * AU_KM))));
+        boolean ecl = e.near(0.2);
+        String key = String.format("%.5f %.5f %.5f %.5f %.5f %.5f %.4g %.4g %b %b %s", sd[0], sd[1], sd[2], md[0], md[1], md[2],
+                sunIrr, moonIrr, ecl, showAtmosphere, (float) airDensity);
+        if (gsky == null || !key.equals(gskyKey)) {
+            gskyKey = key;
+            gsky = GroundSky.earth(airDensity).sky(sd, sunIrr, md, moonIrr, ecl ? e : null, showAtmosphere);
+            int n = GroundSky.ALT_N * GroundSky.AZ_N;
+            if (limGrid == null) limGrid = new float[n];
+            double[] c = new double[3];
+            limRef = GroundSky.limitingMagnitude(Math.max(gsky.hemisphere, SPACE_SKY));
+            double lo = 0, hi = 0;
+            for (int k = 0; k < n; k++) {
+                for (int ch = 0; ch < 3; ch++) c[ch] = gsky.rad[3 * k + ch];
+                double d = GroundSky.limitingMagnitude(Math.max(GroundSky.lum(c), SPACE_SKY)) - limRef;
+                limGrid[k] = (float) d;
+                lo = Math.min(lo, d); hi = Math.max(hi, d);
+            }
+            limDeltaMin = lo; limDeltaMax = hi;
+            skyExposure = GroundSky.exposure(Math.max(gsky.hemisphere, SPACE_SKY));
+        }
+        return gsky;
+    }
+
+    /**
+     * How much deeper (+) or shallower (−) than {@link #limitMag} the eye reaches toward ENU
+     * direction {@code (east, north, up)}, from the sky's brightness there; 0 under a lesson's
+     * fixed limit.
+     */
+    private double limitDelta(double east, double north, double up) {
+        if (!Double.isNaN(limitOverride) || limGrid == null) return 0;
+        double alt = Math.asin(Math.max(0, Math.min(1, up)));
+        double y = Math.sqrt(alt / (Math.PI / 2)) * (GroundSky.ALT_N - 1);
+        double x = Math.atan2(east, north) / (2 * Math.PI) * GroundSky.AZ_N;
+        x -= Math.floor(x / GroundSky.AZ_N) * GroundSky.AZ_N;
+        int j0 = Math.min((int) y, GroundSky.ALT_N - 2), i0 = Math.min((int) x, GroundSky.AZ_N - 1), i1 = (i0 + 1) % GroundSky.AZ_N;
+        double fy = y - j0, fx = x - i0;
+        int r0 = j0 * GroundSky.AZ_N, r1 = r0 + GroundSky.AZ_N;
+        double top = limGrid[r0 + i0] + (limGrid[r0 + i1] - limGrid[r0 + i0]) * fx;
+        double bot = limGrid[r1 + i0] + (limGrid[r1 + i1] - limGrid[r1 + i0]) * fx;
+        return top + (bot - top) * fy;
+    }
+
+    /** The range of {@link #limitDelta} over the sky. */
+    private double deltaMin() { return Double.isNaN(limitOverride) ? limDeltaMin : 0; }
+    private double deltaMax() { return Double.isNaN(limitOverride) ? limDeltaMax : 0; }
 
     /** A naked-eye limit {@code L} with the gain of the telescope, or of a narrow field standing in for optical aid. */
     private double withOptics(double L) {
@@ -452,31 +515,39 @@ final class SkyView {
     private String bgKey = "";
 
     /**
-     * Sky colour per pixel: a Rayleigh-blue day sky brightening toward the horizon and the Sun,
-     * orange-to-indigo twilight centred on the Sun's azimuth, a dark night sky, moonlight, and
-     * the ground below the horizon lit by the same light. These are worked out on cells of 4 × 4
-     * pixels, at the cells' centres, and interpolated between them in linear light.
+     * The sky's light per pixel: sunlight and moonlight scattered by the air, and the airglow
+     * ({@link GroundSky}), with the ground below the horizon lit by the same light. These are
+     * worked out on cells of 4 × 4 pixels, at the cells' centres, and interpolated between
+     * them in linear light. The eye's exposure follows the brightness of the whole sky
+     * ({@link GroundSky#exposure}): fully dark-adapted on a moonless night, far less by day.
      *
-     * <p>On that sky, at night, the light of the stars too faint to see one by one: the
-     * Milky Way. It is the 3-D view's ({@link SkyLight}), on the same photometric scale and seen
-     * by the same dark-adapted eye: the Gaia map of the stars fainter than Tycho-2's V = 10, and
-     * the catalogue stars too faint to be drawn as points now ({@link #limitMag}), each one's
-     * light spread over the patch the eye pools it in. (Zoom in and they leave the glow to become
-     * points; their light moves, it isn't added twice.) Air dims it toward the horizon by the same
-     * extinction as the stars. Without the sky files it falls back to the Milky Way's outline map.
+     * <p>On that sky, the light of the stars too faint to see one by one: the Milky Way. It
+     * is the 3-D view's ({@link SkyLight}), on the same photometric scale:
+     * <ul>
+     *   <li>the Gaia map of the stars fainter than Tycho-2's V = 10;</li>
+     *   <li>the catalogue stars too faint to be drawn as points now ({@link #limitMag}), each
+     *       one's light spread over the patch the eye pools it in. Zoom in and they leave the
+     *       glow to become points: their light moves, it isn't added twice.</li>
+     * </ul>
+     * It is simply added to the sky's light, so it shows when the sky is dark enough beside it:
+     * not by day, faintly in late twilight or under the Moon, fully on a moonless night. Air
+     * dims it toward the horizon by the same extinction as the stars. Without the sky files it
+     * falls back to the Milky Way's outline map.
      */
     private void drawSkyBackground(Graphics2D g2, double t) {
         if (W <= 0 || Hh <= 0) return;
         int bw = Math.max(1, W / 4), bh = Math.max(1, Hh / 4);
         double cw = W / (double) bw, ch = Hh / (double) bh;          // cell size (px)
-        Obj moon = objs.get(1);
-        double mwVis = clamp01((-sunAltDeg - 12) / 6) * (moonAltDeg > 0 ? 1 - 0.6 * moonIllum : 1);
+        GroundSky.Sky gs = groundSky();
+        double E = skyExposure;
+        // The eye's exposure for the starlight, in display value per S10; the Milky Way and the
+        // faint stars are skipped when even its brightest parts (~2000 S10) would not show.
+        double expo = SkyLight.S10 * E;
+        boolean mw = expo * 2000 > 1e-3;
         String key = W + "x" + Hh + ":" + (float) viewAz + ":" + (float) viewAlt + ":" + (float) fovDeg
-                + ":" + Math.round(sunAltDeg * 20) + ":" + Math.round(Math.toDegrees(sunAzRad) * 5)
-                + ":" + Math.round(Math.toDegrees(lst) * 20) + ":" + Math.round(moonAltDeg * 5)
-                + ":" + showGround + ":" + showAtmosphere + ":" + (float) latDeg + ":" + (float) lonDeg
-                + ":" + Math.round(sunVisible * 200) + ":" + northUp
-                + (mwVis > 0 ? ":" + Math.round(limitMag * 20) + ":" + (float) airDensity + ":" + System.identityHashCode(starFilter) : "");
+                + ":" + gskyKey + ":" + Math.round(Math.toDegrees(lst) * 20)
+                + ":" + showGround + ":" + (float) latDeg + ":" + (float) lonDeg + ":" + northUp
+                + (mw ? ":" + Math.round(limitMag * 20) + ":" + System.identityHashCode(starFilter) : "");
         if (!key.equals(bgKey) || bg == null) {
             bgKey = key;
             if (bg == null || bg.getWidth() != W || bg.getHeight() != Hh) bg = new BufferedImage(W, Hh, BufferedImage.TYPE_INT_RGB);
@@ -485,20 +556,18 @@ final class SkyView {
             if (bgCells == null || bgCells.length != bw * bh * 3) bgCells = new float[bw * bh * 3];
             float[] cells = bgCells;
             StarCatalog cat = StarCatalog.get();
-            SkyLight sky = mwVis > 0 && cat != null ? SkyLight.get() : null;
-            double[] sun = enuDir(sunAzRad, Math.toRadians(sunAltDeg));
-            double[] mn = enuDir(moon.az, moon.alt);
-            double dayLit = showAtmosphere ? Math.pow(clamp01((sunAltDeg + 6) / 16), 1.2) : 0;   // ground light
-            double day = dayLit * Math.pow(Math.max(sunVisible, 1e-4), 0.35);                  // an eclipse darkens the sky
-            double twi = showAtmosphere ? clamp01((sunAltDeg + 18) / 18) : 0;
-            double twiK = twi * twi * (1 - day) * clamp01(1 - sunAltDeg / 10);
-            double totality = dayLit * clamp01(1 - sunVisible / 0.05);
-            double moonGlow = showAtmosphere && moonAltDeg > 0 ? moonIllum * Math.sin(Math.toRadians(moonAltDeg)) * (1 - day) : 0;
+            SkyLight sky = mw && cat != null ? SkyLight.get() : null;
             double[] Ht = transpose(H);
-            // The eye's exposure for the starlight (see SkyLight.EYE_EV), and the angle it pools over.
-            double expo = SkyLight.S10 * Math.pow(2, SkyLight.EYE_EV) * mwVis;
+            // The ground: an opaque overlay drawn over the sky layers (so constellation figures,
+            // grids and set bodies vanish behind it), lit by the Sun, the Moon and the sky.
+            // The eye's colour: the rods' grey at night, the cones' colour by day.
+            float sat = (float) GroundSky.saturation(Math.max(gs.hemisphere, SPACE_SKY));
+            double gl = GroundSky.lum(gs.ground);
+            int groundRgb = 0xFF << 24;
+            for (int c = 0; c < 3; c++)
+                groundRgb |= clamp8(255 * LinearLight.toSrgb(Math.min(1, (gl + (gs.ground[c] - gl) * sat) * E))) << (16 - 8 * c);
+            int groundArgb = groundRgb;
             double eyeRad = Math.toRadians(Math.sqrt(SkyLight.EYE_CELL_DEG2));
-            float sat = (float) SkyLight.EYE_SATURATION;
             float[] stars = null, air = null;
             if (sky != null) {
                 // The air's transmission against sin(altitude).
@@ -511,61 +580,18 @@ final class SkyView {
                 poolFaintStars(sky, cat, t, stars, expo, eyeRad, sat, air);
             }
             float[] airT = air;
+            double outline = Math.min(1, expo / (SkyLight.S10 * Math.pow(2, SkyLight.EYE_EV)));
             java.util.stream.IntStream.range(0, bh).parallel().forEach(y -> {
-                double[] s = new double[3];
+                double[] s = new double[3], sk = new double[3];
                 for (int x = 0; x < bw; x++) {
                     double px = (x + 0.5) * cw, py = (y + 0.5) * ch;
                     double[] v = unproject(px, py);
                     double up = v[2];
-                    double r, g, b;
-                    if (showGround) {
-                        // The ground is an overlay drawn over the sky layers (so constellation
-                        // figures, grids and set bodies vanish behind it); opaque below the horizon.
-                        double lit = 0.06 + 0.94 * dayLit * Math.pow(Math.max(sunVisible, 1e-4), 0.35);
-                        int gr = clamp8(10 + 46 * lit + 10 * twi), gg = clamp8(13 + 52 * lit + 8 * twi), gb = clamp8(10 + 34 * lit + 10 * twi);
-                        gpx[y * bw + x] = up < 0 ? (0xFF << 24) | (gr << 16) | (gg << 8) | gb : 0;
-                    }
-                    {
-                        double h = Math.max(0, up);
-                        double cosG = dot(v, sun), gamma = Math.acos(clamp(cosG));
-                        double horiz = Math.pow(1 - h, 3);
-                        // Night base + airglow near the horizon.
-                        r = 3 + 5 * horiz; g = 4 + 6 * horiz; b = 10 + 10 * horiz;
-                        // Twilight: warm band at the horizon under the Sun, deep blue overhead
-                        // (only while the Sun is near or below the horizon).
-                        if (twiK > 0) {
-                            double w = Math.exp(-gamma / 0.9) * Math.pow(1 - h, 2);
-                            r += twiK * (30 + 200 * w); g += twiK * (45 + 95 * w); b += twiK * (95 + 25 * w);
-                        }
-                        // Totality: deep-blue sky ringed by a "360° sunset" — sunlight from beyond the
-                        // Moon's shadow scattering in at the horizon all round.
-                        if (totality > 0) {
-                            double w = Math.pow(1 - h, 5);
-                            r += totality * (14 + 150 * w); g += totality * (22 + 95 * w); b += totality * (52 + 55 * w);
-                        }
-                        // Daylight: Rayleigh blue, paler at the horizon, bright around the Sun.
-                        if (day > 0) {
-                            double sunGlow = 0.75 * Math.exp(-gamma / 0.12) + 0.25 * Math.exp(-gamma / 0.6);
-                            double dr = 40 + 135 * horiz, dg = 95 + 110 * horiz, db = 195 + 45 * horiz;
-                            dr += (255 - dr) * sunGlow; dg += (248 - dg) * sunGlow; db += (232 - db) * sunGlow;
-                            r += day * dr; g += day * dg; b += day * db;
-                        }
-                        if (moonGlow > 0) {
-                            double gm = Math.acos(clamp(dot(v, mn)));
-                            double w = moonGlow * (0.35 + Math.exp(-gm / 0.35));
-                            r += 10 * w; g += 15 * w; b += 26 * w;
-                        }
-                        if (mwVis > 0 && cat != null && sky == null) {     // the outline map, as a fallback
-                            double[] e = Astro.apply(Ht, v[0], v[1], v[2]);
-                            double[] q = Astro.eclToEq(e[0], e[1], e[2]);
-                            double m = cat.milkyWay(q[0], q[1], q[2]) * mwVis * (0.35 + 0.65 * Math.min(1, h * 4));
-                            r += 46 * m; g += 50 * m; b += 62 * m;
-                        }
-                    }
+                    if (showGround) gpx[y * bw + x] = up < 0 ? groundArgb : 0;
+                    gs.at(Math.asin(clamp(up)), Math.atan2(v[0], v[1]), sk);
                     int o = (y * bw + x) * 3;
-                    cells[o] = (float) LinearLight.toLinear(clamp8(r) / 255.0);
-                    cells[o + 1] = (float) LinearLight.toLinear(clamp8(g) / 255.0);
-                    cells[o + 2] = (float) LinearLight.toLinear(clamp8(b) / 255.0);
+                    double sl = GroundSky.lum(sk);
+                    for (int c = 0; c < 3; c++) cells[o + c] = (float) ((sl + (sk[c] - sl) * sat) * E);
                     if (sky != null) {
                         // ENU → ecliptic J2000 (approx. of date) → equatorial; the cell's width in
                         // angle (stereographic: scale·k pixels per radian), but no finer than the eye.
@@ -576,6 +602,11 @@ final class SkyView {
                         double tr = airT[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (airT.length - 1))];
                         double lum = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
                         for (int c = 0; c < 3; c++) cells[o + c] += (float) ((lum + (s[c] - lum) * sat) * expo * tr);
+                    } else if (mw && cat != null) {     // the outline map, as a fallback
+                        double[] e = Astro.apply(Ht, v[0], v[1], v[2]);
+                        double[] q = Astro.eclToEq(e[0], e[1], e[2]);
+                        double m = cat.milkyWay(q[0], q[1], q[2]) * outline * (0.35 + 0.65 * Math.min(1, Math.max(0, up) * 4));
+                        cells[o] += (float) (0.03 * m); cells[o + 1] += (float) (0.035 * m); cells[o + 2] += (float) (0.05 * m);
                     }
                 }
             });
@@ -601,17 +632,19 @@ final class SkyView {
      */
     private void poolFaintStars(SkyLight sky, StarCatalog cat, double t, float[] out, double expo,
                                 double eyeRad, float sat, float[] air) {
+        // A star goes into the glow when it is more than a magnitude past the limit toward it.
         double faint = limitMag + 1;
-        // Equatorial → camera (right, up, forward) and → altitude (ENU up), through the
+        // Equatorial → camera (right, up, forward) and → ENU (east, north, up), through the
         // ecliptic and H.
-        double[] E = new double[12];
+        double[] E = new double[18];
         for (int k = 0; k < 3; k++) {
             double[] e = Astro.eqToEcl(k == 0 ? 1 : 0, k == 1 ? 1 : 0, k == 2 ? 1 : 0);
             double[] h = Astro.apply(H, e[0], e[1], e[2]);
-            E[k] = dot(h, camR); E[3 + k] = dot(h, camU); E[6 + k] = dot(h, camF); E[9 + k] = h[2];
+            E[k] = dot(h, camR); E[3 + k] = dot(h, camU); E[6 + k] = dot(h, camF);
+            E[9 + k] = h[2]; E[12 + k] = h[0]; E[15 + k] = h[1];
         }
         double years = t / (365.25 * DAY);
-        int t0 = sky.tychoCountTo(faint), nb = cat.n, total = nb + sky.tychoCount() - t0;
+        int t0 = sky.tychoCountTo(faint + deltaMin()), nb = cat.n, total = nb + sky.tychoCount() - t0;
         if (poolU == null || poolU.length < total) {
             poolU = new float[total]; poolV = new float[total]; poolR = new float[total]; poolW = new float[3 * total];
         }
@@ -625,9 +658,10 @@ final class SkyView {
             double[] d = new double[3];
             int w = c * chunk;
             for (int idx = c * chunk, end = Math.min(total, idx + chunk); idx < end; idx++) {
-                double x, y, z, bv;
+                double x, y, z, bv, vm;
                 if (idx < nb) {
-                    if (cat.vmag[idx] <= faint) continue;
+                    vm = cat.vmag[idx];
+                    if (vm <= faint + deltaMin()) continue;
                     bv = cat.bv[idx];
                     if (starFilter != null && !starFilter.test(bv)) continue;
                     double[] e = cat.directionAt(idx, years);
@@ -638,7 +672,7 @@ final class SkyView {
                     rgb[0] *= f; rgb[1] *= f; rgb[2] *= f;
                 } else {
                     int i = t0 + idx - nb;
-                    sky.tycho(i, d);
+                    vm = sky.tycho(i, d);
                     if (starFilter != null && !starFilter.test(sky.tychoBV(i))) continue;
                     x = d[0]; y = d[1]; z = d[2];
                     sky.tychoFlux(i, rgb);
@@ -651,6 +685,7 @@ final class SkyView {
                 double r = Math.max(1, eyeRad * pxPerRad);                       // tent half-width: the eye's cell, or a pixel
                 if (u < -r || v < -r || u > W - 1 + r || v > Hh - 1 + r) continue;
                 double up = E[9] * x + E[10] * y + E[11] * z;
+                if (vm - limitDelta(E[12] * x + E[13] * y + E[14] * z, E[15] * x + E[16] * y + E[17] * z, up) <= faint) continue;
                 double k = perPx * pxPerRad * pxPerRad * air[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (air.length - 1))];
                 float lum = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
                 pu[w] = (float) u; pv[w] = (float) v; pr[w] = (float) r;
@@ -737,16 +772,20 @@ final class SkyView {
         Font f = g2.getFont().deriveFont(Font.PLAIN, 11f);
         g2.setFont(f);
         double labelLimit = Math.min(limitMag - 1.0, 1.6 + 2.5 * Math.log10(Math.max(1, 90 / fovDeg)));
+        double faint = limitMag + 1 + deltaMax();
         for (int i = 0; i < cat.n; i++) {
-            if (cat.vmag[i] > limitMag + 1) continue;
+            if (cat.vmag[i] > faint) continue;
             if (starFilter != null && !starFilter.test(cat.bv[i])) continue;
             double[] d = aberrate(cat.directionAt(i, years));
             double[] v = eclToEnuApparent(d);
             if (showGround && v[2] < 0) continue;
             double[] s = project(v);
             if (s == null || s[0] < -10 || s[1] < -10 || s[0] > W + 10 || s[1] > Hh + 10) continue;
+            // (held to the sky behind it: limitDelta shifts the star as the limit shifts there)
+            double dl = limitDelta(v[0], v[1], v[2]);
+            if (cat.vmag[i] - dl > limitMag + 1) continue;
             double m = cat.vmag[i] + extinction(Math.asin(clamp(v[2])));
-            double[] sp = StarCatalog.pointSprite(m, spriteLimit());
+            double[] sp = StarCatalog.pointSprite(m - dl, spriteLimit());
             if (sp[1] < 0.04) continue;
             int rgb = cat.rgb[i];
             double r = drawPointSource(g2, s[0], s[1], 0, sp, rgb);
@@ -762,14 +801,16 @@ final class SkyView {
         SkyLight sky = SkyLight.get();
         if (sky == null) return;
         double[] q = new double[3];
-        for (int i = 0, n = sky.tychoCountTo(limitMag + 1); i < n; i++) {
+        for (int i = 0, n = sky.tychoCountTo(faint); i < n; i++) {
             double vm = sky.tycho(i, q), bv = sky.tychoBV(i);
             if (starFilter != null && !starFilter.test(bv)) continue;
             double[] v = eclToEnuApparent(aberrate(Astro.eqToEcl(q[0], q[1], q[2])));
             if (showGround && v[2] < 0) continue;
             double[] s = project(v);
             if (s == null || s[0] < -10 || s[1] < -10 || s[0] > W + 10 || s[1] > Hh + 10) continue;
-            double[] sp = StarCatalog.pointSprite(vm + extinction(Math.asin(clamp(v[2]))), spriteLimit());
+            double dl = limitDelta(v[0], v[1], v[2]);
+            if (vm - dl > limitMag + 1) continue;
+            double[] sp = StarCatalog.pointSprite(vm - dl + extinction(Math.asin(clamp(v[2]))), spriteLimit());
             if (sp[1] < 0.04) continue;
             drawPointSource(g2, s[0], s[1], 0, sp, StarCatalog.bvToRgb(bv));
         }
@@ -907,7 +948,8 @@ final class SkyView {
             double rPx = angR * pxPerRad;
             o.sx = s[0]; o.sy = s[1]; o.rPx = rPx;
             if (s[0] < -rPx - 40 || s[1] < -rPx - 40 || s[0] > W + rPx + 40 || s[1] > Hh + rPx + 40) continue;
-            double m = o.mag + extinction(o.alt);
+            // (held to the sky behind it, as the stars are: Venus goes before a nearby horizon glow)
+            double m = o.mag + extinction(o.alt) - limitDelta(v[0], v[1], v[2]);
             boolean isSun = o.name.equals("Sun");
             if (!isSun && m > limitMag + 0.3 && rPx < 1.5) continue;
             if (o.moonOf >= 0 && !o.name.equals("Moon") && moonHiddenByParent(o)) continue;
@@ -1414,7 +1456,8 @@ final class SkyView {
         double sL = lst, sSun = sunAltDeg, sSunAz = sunAzRad, sMoon = moonAltDeg, sIll = moonIllum, sLim = limitMag;
         double sT = frameT, sVis = sunVisible;
         List<Obj> saved = new ArrayList<>(objs);
-        computeFrame(t);
+        probing = true;
+        try { computeFrame(t); } finally { probing = false; }
         Obj o = find(name);
         double alt = o == null ? -1 : o.alt - refraction(o.alt);
         H = sH; PC = sPC; beta = sB; obsEcl = sO; lst = sL; sunAltDeg = sSun; sunAzRad = sSunAz;
