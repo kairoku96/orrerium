@@ -424,7 +424,7 @@ final class SkyView {
         else adaptedLimit = Double.NaN;
         setupProjection(w, h);
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        drawSkyBackground(g2);
+        drawSkyBackground(g2, t);
         StarCatalog cat = StarCatalog.get();
         double darkness = clamp01((-sunAltDeg - 4) / 10);             // 0 by day, 1 once properly dark
         if (showAltAzGrid) drawAltAzGrid(g2);
@@ -446,45 +446,76 @@ final class SkyView {
         drawInfoPanel(g2, t);
     }
 
-    // Cached low-resolution sky / ground / Milky Way background.
+    // Cached sky / ground / Milky Way background.
     private BufferedImage bg, ground;
+    private float[] bgCells, bgStars;
     private String bgKey = "";
 
     /**
-     * Sky colour per pixel (at quarter resolution, smoothed up): a Rayleigh-blue day sky
-     * brightening toward the horizon and the Sun, orange-to-indigo twilight centred on the
-     * Sun's azimuth, a dark night sky with the Milky Way, moonlight, and the ground below the
-     * horizon lit by the same light.
+     * Sky colour per pixel: a Rayleigh-blue day sky brightening toward the horizon and the Sun,
+     * orange-to-indigo twilight centred on the Sun's azimuth, a dark night sky, moonlight, and
+     * the ground below the horizon lit by the same light. These are worked out on cells of 4 × 4
+     * pixels, at the cells' centres, and interpolated between them in linear light.
+     *
+     * <p>On that sky, at night, the light of the stars too faint to see one by one: the
+     * Milky Way. It is the 3-D view's ({@link SkyLight}), on the same photometric scale and seen
+     * by the same dark-adapted eye: the Gaia map of the stars fainter than Tycho-2's V = 10, and
+     * the catalogue stars too faint to be drawn as points now ({@link #limitMag}), each one's
+     * light spread over the patch the eye pools it in. (Zoom in and they leave the glow to become
+     * points; their light moves, it isn't added twice.) Air dims it toward the horizon by the same
+     * extinction as the stars. Without the sky files it falls back to the Milky Way's outline map.
      */
-    private void drawSkyBackground(Graphics2D g2) {
+    private void drawSkyBackground(Graphics2D g2, double t) {
+        if (W <= 0 || Hh <= 0) return;
         int bw = Math.max(1, W / 4), bh = Math.max(1, Hh / 4);
+        double cw = W / (double) bw, ch = Hh / (double) bh;          // cell size (px)
         Obj moon = objs.get(1);
-        String key = bw + "x" + bh + ":" + (float) viewAz + ":" + (float) viewAlt + ":" + (float) fovDeg
+        double mwVis = clamp01((-sunAltDeg - 12) / 6) * (moonAltDeg > 0 ? 1 - 0.6 * moonIllum : 1);
+        String key = W + "x" + Hh + ":" + (float) viewAz + ":" + (float) viewAlt + ":" + (float) fovDeg
                 + ":" + Math.round(sunAltDeg * 20) + ":" + Math.round(Math.toDegrees(sunAzRad) * 5)
                 + ":" + Math.round(Math.toDegrees(lst) * 20) + ":" + Math.round(moonAltDeg * 5)
                 + ":" + showGround + ":" + showAtmosphere + ":" + (float) latDeg + ":" + (float) lonDeg
-                + ":" + Math.round(sunVisible * 200);
+                + ":" + Math.round(sunVisible * 200) + ":" + northUp
+                + (mwVis > 0 ? ":" + Math.round(limitMag * 20) + ":" + (float) airDensity + ":" + System.identityHashCode(starFilter) : "");
         if (!key.equals(bgKey) || bg == null) {
             bgKey = key;
-            bg = new BufferedImage(bw, bh, BufferedImage.TYPE_INT_RGB);
+            if (bg == null || bg.getWidth() != W || bg.getHeight() != Hh) bg = new BufferedImage(W, Hh, BufferedImage.TYPE_INT_RGB);
             ground = new BufferedImage(bw, bh, BufferedImage.TYPE_INT_ARGB);
             int[] gpx = new int[bw * bh];
+            if (bgCells == null || bgCells.length != bw * bh * 3) bgCells = new float[bw * bh * 3];
+            float[] cells = bgCells;
             StarCatalog cat = StarCatalog.get();
+            SkyLight sky = mwVis > 0 && cat != null ? SkyLight.get() : null;
             double[] sun = enuDir(sunAzRad, Math.toRadians(sunAltDeg));
             double[] mn = enuDir(moon.az, moon.alt);
-            double day = showAtmosphere ? Math.pow(clamp01((sunAltDeg + 6) / 16), 1.2) : 0;
-            double dayLit = day;                                   // ground light, before eclipse dimming
-            day *= Math.pow(Math.max(sunVisible, 1e-4), 0.35);     // an eclipse darkens the sky
+            double dayLit = showAtmosphere ? Math.pow(clamp01((sunAltDeg + 6) / 16), 1.2) : 0;   // ground light
+            double day = dayLit * Math.pow(Math.max(sunVisible, 1e-4), 0.35);                  // an eclipse darkens the sky
             double twi = showAtmosphere ? clamp01((sunAltDeg + 18) / 18) : 0;
             double twiK = twi * twi * (1 - day) * clamp01(1 - sunAltDeg / 10);
             double totality = dayLit * clamp01(1 - sunVisible / 0.05);
-            double mwVis = clamp01((-sunAltDeg - 12) / 6) * (moonAltDeg > 0 ? 1 - 0.6 * moonIllum : 1);
             double moonGlow = showAtmosphere && moonAltDeg > 0 ? moonIllum * Math.sin(Math.toRadians(moonAltDeg)) * (1 - day) : 0;
             double[] Ht = transpose(H);
-            int[] px = new int[bw * bh];
-            for (int y = 0; y < bh; y++) {
+            // The eye's exposure for the starlight (see SkyLight.EYE_EV), and the angle it pools over.
+            double expo = SkyLight.S10 * Math.pow(2, SkyLight.EYE_EV) * mwVis;
+            double eyeRad = Math.toRadians(Math.sqrt(SkyLight.EYE_CELL_DEG2));
+            float sat = (float) SkyLight.EYE_SATURATION;
+            float[] stars = null, air = null;
+            if (sky != null) {
+                // The air's transmission against sin(altitude).
+                air = new float[1025];
+                for (int i = 0; i < air.length; i++)
+                    air[i] = (float) Math.pow(10, -0.4 * extinction(Math.asin(-1 + 2.0 * i / (air.length - 1))));
+                if (bgStars == null || bgStars.length != W * Hh * 3) bgStars = new float[W * Hh * 3];
+                else java.util.Arrays.fill(bgStars, 0f);
+                stars = bgStars;
+                poolFaintStars(sky, cat, t, stars, expo, eyeRad, sat, air);
+            }
+            float[] airT = air;
+            java.util.stream.IntStream.range(0, bh).parallel().forEach(y -> {
+                double[] s = new double[3];
                 for (int x = 0; x < bw; x++) {
-                    double[] v = unproject((x + 0.5) * 4, (y + 0.5) * 4);
+                    double px = (x + 0.5) * cw, py = (y + 0.5) * ch;
+                    double[] v = unproject(px, py);
                     double up = v[2];
                     double r, g, b;
                     if (showGround) {
@@ -524,23 +555,180 @@ final class SkyView {
                             double w = moonGlow * (0.35 + Math.exp(-gm / 0.35));
                             r += 10 * w; g += 15 * w; b += 26 * w;
                         }
-                        if (mwVis > 0 && cat != null) {
-                            double[] e = Astro.apply(Ht, v[0], v[1], v[2]);   // ENU → ecliptic J2000 (approx. of date)
+                        if (mwVis > 0 && cat != null && sky == null) {     // the outline map, as a fallback
+                            double[] e = Astro.apply(Ht, v[0], v[1], v[2]);
                             double[] q = Astro.eclToEq(e[0], e[1], e[2]);
                             double m = cat.milkyWay(q[0], q[1], q[2]) * mwVis * (0.35 + 0.65 * Math.min(1, h * 4));
                             r += 46 * m; g += 50 * m; b += 62 * m;
                         }
                     }
-                    px[y * bw + x] = (clamp8(r) << 16) | (clamp8(g) << 8) | clamp8(b);
+                    int o = (y * bw + x) * 3;
+                    cells[o] = (float) LinearLight.toLinear(clamp8(r) / 255.0);
+                    cells[o + 1] = (float) LinearLight.toLinear(clamp8(g) / 255.0);
+                    cells[o + 2] = (float) LinearLight.toLinear(clamp8(b) / 255.0);
+                    if (sky != null) {
+                        // ENU → ecliptic J2000 (approx. of date) → equatorial; the cell's width in
+                        // angle (stereographic: scale·k pixels per radian), but no finer than the eye.
+                        double[] e = Astro.apply(Ht, v[0], v[1], v[2]);
+                        double[] q = Astro.eclToEq(e[0], e[1], e[2]);
+                        double kk = 2 / (1 + dot(v, camF));
+                        sky.sample(q[0], q[1], q[2], Math.max(eyeRad, cw / (scale * kk)), s);
+                        double tr = airT[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (airT.length - 1))];
+                        double lum = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
+                        for (int c = 0; c < 3; c++) cells[o + c] += (float) ((lum + (s[c] - lum) * sat) * expo * tr);
+                    }
                 }
-            }
-            bg.setRGB(0, 0, bw, bh, px, 0, bw);
+            });
+            interpolateCells(cells, bw, bh, cw, ch, stars);
             ground.setRGB(0, 0, bw, bh, gpx, 0, bw);
         }
-        Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);       // on a HiDPI screen it is scaled up
         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g2.drawImage(bg, 0, 0, W, Hh, null);
+        g2.drawImage(bg, 0, 0, null);
         if (oldI != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
+    }
+
+    /** The faint stars of the last background, projected: pixel position, kernel half-width, RGB weight. */
+    private float[] poolU, poolV, poolR, poolW;
+
+    /**
+     * Add the light of the stars fainter than the eye picks out now (more than a magnitude past
+     * {@link #limitMag}, where {@link #drawStars} stops) to {@code out} (W × H, linear RGB): each
+     * star's flux, dimmed by the air ({@code air}, against sin altitude), spread over the eye's
+     * cell ({@link SkyLight#EYE_CELL_DEG2}, or a pixel if that is smaller) and seen at exposure
+     * {@code expo} (linear value of 1 S10), with the colour the rods leave ({@code sat}). The
+     * stars are projected in parallel, then added in one pass.
+     */
+    private void poolFaintStars(SkyLight sky, StarCatalog cat, double t, float[] out, double expo,
+                                double eyeRad, float sat, float[] air) {
+        double faint = limitMag + 1;
+        // Equatorial → camera (right, up, forward) and → altitude (ENU up), through the
+        // ecliptic and H.
+        double[] E = new double[12];
+        for (int k = 0; k < 3; k++) {
+            double[] e = Astro.eqToEcl(k == 0 ? 1 : 0, k == 1 ? 1 : 0, k == 2 ? 1 : 0);
+            double[] h = Astro.apply(H, e[0], e[1], e[2]);
+            E[k] = dot(h, camR); E[3 + k] = dot(h, camU); E[6 + k] = dot(h, camF); E[9 + k] = h[2];
+        }
+        double years = t / (365.25 * DAY);
+        int t0 = sky.tychoCountTo(faint), nb = cat.n, total = nb + sky.tychoCount() - t0;
+        if (poolU == null || poolU.length < total) {
+            poolU = new float[total]; poolV = new float[total]; poolR = new float[total]; poolW = new float[3 * total];
+        }
+        float[] pu = poolU, pv = poolV, pr = poolR, pw = poolW;
+        // Surface brightness of a flux of 1 (V = 10 star) on one pixel, per (pixels per radian)².
+        double perPx = expo * Math.pow(Math.PI / 180, 2);
+        int chunk = 8192, chunks = (total + chunk - 1) / chunk;
+        int[] count = new int[chunks];
+        java.util.stream.IntStream.range(0, chunks).parallel().forEach(c -> {
+            float[] rgb = new float[3];
+            double[] d = new double[3];
+            int w = c * chunk;
+            for (int idx = c * chunk, end = Math.min(total, idx + chunk); idx < end; idx++) {
+                double x, y, z, bv;
+                if (idx < nb) {
+                    if (cat.vmag[idx] <= faint) continue;
+                    bv = cat.bv[idx];
+                    if (starFilter != null && !starFilter.test(bv)) continue;
+                    double[] e = cat.directionAt(idx, years);
+                    double[] q = Astro.eclToEq(e[0], e[1], e[2]);
+                    x = q[0]; y = q[1]; z = q[2];
+                    SkyLight.starColour(bv, rgb);
+                    float f = (float) Math.pow(10, -0.4 * (cat.vmag[idx] - 10));
+                    rgb[0] *= f; rgb[1] *= f; rgb[2] *= f;
+                } else {
+                    int i = t0 + idx - nb;
+                    sky.tycho(i, d);
+                    if (starFilter != null && !starFilter.test(sky.tychoBV(i))) continue;
+                    x = d[0]; y = d[1]; z = d[2];
+                    sky.tychoFlux(i, rgb);
+                }
+                double cz = E[6] * x + E[7] * y + E[8] * z;
+                if (cz < -0.9) continue;
+                double pxPerRad = scale * 2 / (1 + cz);
+                double u = cx + pxPerRad * (E[0] * x + E[1] * y + E[2] * z) - 0.5;   // pixel-centre coordinates
+                double v = cy - pxPerRad * (E[3] * x + E[4] * y + E[5] * z) - 0.5;
+                double r = Math.max(1, eyeRad * pxPerRad);                       // tent half-width: the eye's cell, or a pixel
+                if (u < -r || v < -r || u > W - 1 + r || v > Hh - 1 + r) continue;
+                double up = E[9] * x + E[10] * y + E[11] * z;
+                double k = perPx * pxPerRad * pxPerRad * air[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (air.length - 1))];
+                float lum = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+                pu[w] = (float) u; pv[w] = (float) v; pr[w] = (float) r;
+                for (int ch = 0; ch < 3; ch++) pw[3 * w + ch] = (float) (k * (lum + (rgb[ch] - lum) * sat));
+                w++;
+            }
+            count[c] = w - c * chunk;
+        });
+        for (int c = 0; c < chunks; c++)
+            for (int w = c * chunk, end = w + count[c]; w < end; w++) splat(out, pu[w], pv[w], pr[w], pw[3 * w], pw[3 * w + 1], pw[3 * w + 2]);
+    }
+
+    /** Add a tent of half-width {@code r} px at pixel-centre coordinates (u, v), its weights summing to one, times (wr, wg, wb). */
+    private void splat(float[] out, double u, double v, double r, double wr, double wg, double wb) {
+        int x0 = (int) Math.ceil(u - r), x1 = (int) Math.floor(u + r);
+        int y0 = (int) Math.ceil(v - r), y1 = (int) Math.floor(v + r);
+        double su = 0, sv = 0;
+        for (int i = x0; i <= x1; i++) su += 1 - Math.abs(i - u) / r;
+        for (int j = y0; j <= y1; j++) sv += 1 - Math.abs(j - v) / r;
+        if (!(su > 0 && sv > 0)) return;
+        double n = 1 / (su * sv);
+        for (int j = Math.max(0, y0), jEnd = Math.min(Hh - 1, y1); j <= jEnd; j++) {
+            double wy = n * (1 - Math.abs(j - v) / r);
+            for (int i = Math.max(0, x0), iEnd = Math.min(W - 1, x1); i <= iEnd; i++) {
+                double w = wy * (1 - Math.abs(i - u) / r);
+                int o = (j * W + i) * 3;
+                out[o] += (float) (w * wr); out[o + 1] += (float) (w * wg); out[o + 2] += (float) (w * wb);
+            }
+        }
+    }
+
+    /** Linear display codes, in steps of 1/16 384 of full scale, to sRGB codes ×1024 (for the dither). */
+    private static final int[] SRGB1024 = new int[(1 << 14) + 1];
+    static {
+        for (int i = 0; i < SRGB1024.length; i++)
+            SRGB1024[i] = (int) Math.round(1024 * 255 * LinearLight.toSrgb(i / (double) (SRGB1024.length - 1)));
+    }
+
+    /**
+     * Fill {@link #bg} from the cells (linear RGB at their centres): bilinear between them, as a
+     * scaled image would be but in linear light, plus the faint stars' light ({@code stars}, per
+     * pixel, or null), then to sRGB with a little noise so the night sky's few codes don't band.
+     */
+    private void interpolateCells(float[] cells, int bw, int bh, double cw, double ch, float[] stars) {
+        int[] out = ((java.awt.image.DataBufferInt) bg.getRaster().getDataBuffer()).getData();
+        int n = SRGB1024.length - 1;
+        // Each column's two cells and weight (the same for every row).
+        int[] col0 = new int[W], col1 = new int[W];
+        float[] colF = new float[W];
+        for (int X = 0; X < W; X++) {
+            double u = Math.max(0, Math.min(bw - 1, (X + 0.5) / cw - 0.5));
+            int i0 = Math.max(0, Math.min(bw - 2, (int) u));
+            col0[X] = i0 * 3; col1[X] = Math.min(bw - 1, i0 + 1) * 3; colF[X] = (float) (u - i0);
+        }
+        java.util.stream.IntStream.range(0, Hh).parallel().forEach(Y -> {
+            double v = Math.max(0, Math.min(bh - 1, (Y + 0.5) / ch - 0.5));
+            int j0 = Math.max(0, Math.min(bh - 2, (int) v)), r0 = j0 * bw * 3, r1 = Math.min(bh - 1, j0 + 1) * bw * 3;
+            float fy = (float) (v - j0);
+            int row = Y * W;
+            for (int X = 0; X < W; X++) {
+                int a = r0 + col0[X], b = r0 + col1[X], c = r1 + col0[X], d = r1 + col1[X];
+                float fx = colF[X];
+                int hsh = (X * 0x27d4eb2d) ^ (Y * 0x165667b1);
+                hsh = (hsh ^ (hsh >>> 15)) * 0x2c1b3c6d;
+                hsh ^= hsh >>> 12;
+                int p = 0;
+                for (int k = 0; k < 3; k++) {
+                    float top = cells[a + k] + (cells[b + k] - cells[a + k]) * fx;
+                    float bot = cells[c + k] + (cells[d + k] - cells[c + k]) * fx;
+                    float lin = top + (bot - top) * fy;
+                    if (stars != null) lin += stars[(row + X) * 3 + k];
+                    int code = lin <= 0 ? 0 : lin >= 1 ? 255 * 1024 : SRGB1024[(int) (lin * n + 0.5f)];
+                    int q = (code + ((hsh >>> (10 * k)) & 1023)) >> 10;   // round with noise
+                    p = p << 8 | Math.min(255, q);
+                }
+                out[row + X] = p;
+            }
+        });
     }
 
     private void drawStars(Graphics2D g2, StarCatalog cat, double t) {
@@ -567,6 +755,23 @@ final class SkyView {
                 g2.setColor(new Color(200, 215, 240, (int) (190 * Math.min(1, sp[1]))));
                 g2.drawString(cat.displayName(i), (float) (s[0] + r + 3), (float) (s[1] - r - 1));
             }
+        }
+        // Past the catalogue's V ≈ 6.5 (zoomed in, or through a lesson's telescope), the Tycho-2
+        // stars to V = 10 that the 3-D view's sky has too (SkyLight); fainter ones are in
+        // the background's glow. They have no names here, and no proper motion.
+        SkyLight sky = SkyLight.get();
+        if (sky == null) return;
+        double[] q = new double[3];
+        for (int i = 0, n = sky.tychoCountTo(limitMag + 1); i < n; i++) {
+            double vm = sky.tycho(i, q), bv = sky.tychoBV(i);
+            if (starFilter != null && !starFilter.test(bv)) continue;
+            double[] v = eclToEnuApparent(aberrate(Astro.eqToEcl(q[0], q[1], q[2])));
+            if (showGround && v[2] < 0) continue;
+            double[] s = project(v);
+            if (s == null || s[0] < -10 || s[1] < -10 || s[0] > W + 10 || s[1] > Hh + 10) continue;
+            double[] sp = StarCatalog.pointSprite(vm + extinction(Math.asin(clamp(v[2]))), spriteLimit());
+            if (sp[1] < 0.04) continue;
+            drawPointSource(g2, s[0], s[1], 0, sp, StarCatalog.bvToRgb(bv));
         }
     }
 

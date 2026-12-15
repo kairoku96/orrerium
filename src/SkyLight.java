@@ -71,6 +71,8 @@ final class SkyLight {
 
     /** Points: equatorial (ICRS) unit vectors and linear RGB flux in V = 10 stars. */
     private final float[] tx, ty, tz, tr, tg, tb;
+    /** The same points' V magnitude and B−V, for views that draw stars one by one (Sky from Earth). */
+    private final float[] tv, tbv;
     private final int nTycho;
     private float[] bx, by, bz, br, bg, bb;
     private double bscYears = Double.NaN;
@@ -116,15 +118,29 @@ final class SkyLight {
             nTycho = n;
             tx = new float[n]; ty = new float[n]; tz = new float[n];
             tr = new float[n]; tg = new float[n]; tb = new float[n];
+            tv = new float[n]; tbv = new float[n];
             float[] rgb = new float[3];
             for (int i = 0; i < n; i++) {
                 double ra = in.readFloat(), de = in.readFloat();
                 double v = in.readShort() / 1000.0, bv = in.readShort() / 1000.0;
+                tv[i] = (float) v; tbv[i] = (float) bv;
                 double cd = Math.cos(de);
                 tx[i] = (float) (cd * Math.cos(ra)); ty[i] = (float) (cd * Math.sin(ra)); tz[i] = (float) Math.sin(de);
                 double f = Math.pow(10, -0.4 * (v - 10));
                 starColour(bv, rgb);
                 tr[i] = (float) (f * rgb[0]); tg[i] = (float) (f * rgb[1]); tb[i] = (float) (f * rgb[2]);
+            }
+        }
+        // Brightest first (the build script writes them so; this keeps it so for any other file).
+        boolean sorted = true;
+        for (int i = 1; i < nTycho && sorted; i++) sorted = tv[i] >= tv[i - 1];
+        if (!sorted) {
+            Integer[] idx = new Integer[nTycho];
+            for (int i = 0; i < nTycho; i++) idx[i] = i;
+            java.util.Arrays.sort(idx, (a, b) -> Float.compare(tv[a], tv[b]));
+            for (float[] arr : new float[][]{tx, ty, tz, tr, tg, tb, tv, tbv}) {
+                float[] c = arr.clone();
+                for (int i = 0; i < nTycho; i++) arr[i] = c[idx[i]];
             }
         }
         BufferedImage img = ImageIO.read(new File(dir, "milkyway_gaia.jpg"));
@@ -157,6 +173,31 @@ final class SkyLight {
             mip[l] = dst; mipW[l] = nw; mipH[l] = nh;
         }
     }
+
+    /** Number of Tycho-2 points (the stars to V = 10 not in the Bright Star Catalogue). */
+    int tychoCount() { return nTycho; }
+
+    /**
+     * How many Tycho-2 points are no fainter than {@code v}: they are kept brightest first, so a
+     * view that wants the stars to some magnitude reads that many, and the rest are fainter.
+     */
+    int tychoCountTo(double v) {
+        int lo = 0, hi = nTycho;
+        while (lo < hi) { int mid = (lo + hi) >>> 1; if (tv[mid] <= v) lo = mid + 1; else hi = mid; }
+        return lo;
+    }
+
+    /** Tycho-2 point {@code i}: its equatorial (ICRS) unit vector into {@code dir}; returns its V. */
+    double tycho(int i, double[] dir) {
+        dir[0] = tx[i]; dir[1] = ty[i]; dir[2] = tz[i];
+        return tv[i];
+    }
+
+    /** B−V of Tycho-2 point {@code i}. */
+    double tychoBV(int i) { return tbv[i]; }
+
+    /** Linear RGB flux of Tycho-2 point {@code i}, in V = 10 stars, into {@code rgb}. */
+    void tychoFlux(int i, float[] rgb) { rgb[0] = tr[i]; rgb[1] = tg[i]; rgb[2] = tb[i]; }
 
     // --- colour ------------------------------------------------------------------------------
 
