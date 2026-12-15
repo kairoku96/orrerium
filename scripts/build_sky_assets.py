@@ -22,8 +22,14 @@ Calibration. The Gaia map is linear in each star's flux but in arbitrary units. 
 comes from star counts: at galactic latitudes above 55 deg, the isolated point sources in the
 map continue Tycho-2's counts per magnitude smoothly across Tycho's completeness limit
 (V ~ 11.5) only when one V = 0 star has a summed luminance of K_MAP = 1500 map units
-(+-20%). As a check, the Sagittarius star cloud then comes out at 20.7 mag/arcsec^2 (measured:
-about 20.5) and the galactic poles at about 4 S10 from stars fainter than Tycho's limit.
+(+-20%). The map holds surface brightness, not light per pixel (the ICRS and galactic-frame
+maps of SVS 4851 agree point for point, though their pixels differ in area by up to 2.7x), so a
+star's summed luminance grows as 1/cos(dec); K_MAP holds at the calibration fields' mean of
+that. (Dividing by each pixel's area instead, as this script once did, brightened the sky
+toward both celestial poles as 1/cos(dec).) The source clips at 1.0 in about a thousand
+red-channel pixels, the cores of globular clusters (M13, M92, M3, M15, ...): a limit of the
+data. As a check, the Sagittarius star cloud then comes out at 20.6 mag/arcsec^2 (measured:
+about 20.5), and the whole sky, with the point stars, at V = -6.5 (Roach & Gordon 1973: -6.5).
 """
 import gzip, glob, os, struct, sys
 import numpy as np
@@ -78,6 +84,12 @@ def bv_temperature(bv):
 def unit(ra, de):
     r, d = np.radians(ra), np.radians(de)
     return np.c_[np.cos(d) * np.cos(r), np.cos(d) * np.sin(r), np.sin(d)]
+
+
+def galactic_latitude(ra, de):
+    """Galactic latitude (rad) of ICRS ra, de (rad): the north galactic pole is at 192.85948, +27.12825 deg."""
+    a, d = np.radians(192.85948), np.radians(27.12825)
+    return np.arcsin(np.sin(de) * np.sin(d) + np.cos(de) * np.cos(d) * np.cos(ra - a))
 
 
 def read_tycho(dl):
@@ -144,7 +156,17 @@ def main(dl):
     h, w, _ = m.shape
     lat = 90 - (np.arange(h) + 0.5) / h * 180
     pix_deg2 = (360 / w) * (180 / h) * np.cos(np.radians(lat))[:, None, None]
-    s = m / K_MAP / 1e-4 / pix_deg2
+    # The map is surface brightness (it agrees point for point with SVS 4851's galactic-frame
+    # map, whose pixels have other areas), so a star's light summed over its pixels grows as
+    # 1 / cos(dec) for the same star. K_MAP was measured on stars at |b| > 55 deg, so it holds
+    # at those fields' mean 1 / cos(dec).
+    ra_px = (0.5 - (np.arange(w) + 0.5) / w) * 360
+    dec_r = np.radians(lat)[:, None]
+    b = galactic_latitude(np.radians(ra_px)[None, :], dec_r)
+    cal = (np.abs(b) > np.radians(55)) & np.ones((1, w), bool)
+    sec_cal = np.sum((1 / np.cos(dec_r) * np.cos(dec_r) * np.ones((1, w)))[cal]) / np.sum((np.cos(dec_r) * np.ones((1, w)))[cal])
+    print('calibration fields: mean 1/cos(dec) = %.3f' % sec_cal)
+    s = m * sec_cal / K_MAP / 1e-4 / ((360 / w) * (180 / h))
     # Fainter Tycho stars, each at its pixel (bilinear), coloured by its temperature.
     f = ~pt
     flux = 10 ** (-0.4 * (v[f] - 10))                            # in V = 10 stars
