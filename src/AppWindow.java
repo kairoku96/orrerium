@@ -182,7 +182,7 @@ final class AppWindow {
     private static void showAbout(JFrame frame) {
         String html = """
                 <html><body style='width:400px'>
-                <p style='font-size:15pt'><b>%s</b></p>
+                <p style='font-size:15pt'><b>%s</b> %s</p>
                 <p>A real-date 3-D model of the Solar System, with a planetarium, lessons and spacecraft.
                 The planets, comets and asteroids move under their mutual gravity (a symplectic
                 Wisdom–Holman integrator with general relativity), the Moon follows ELP/MPP02, and the
@@ -197,7 +197,8 @@ final class AppWindow {
                 Satellite imagery: Esri World Imagery (© Esri, Maxar, Earthstar Geographics)</p>
                 <p><b>Built with</b> FlatLaf and JOGL, running on Java %s.</p>
                 <p>MIT License, © 2025 Ethan Lin<br>Settings are saved in %s</p>
-                </body></html>""".formatted(APP_NAME, System.getProperty("java.version"),
+                </body></html>""".formatted(APP_NAME,
+                Updater.version() == null ? "" : Updater.version(), System.getProperty("java.version"),
                 AppSettings.file().getParent());
         JOptionPane.showMessageDialog(frame, html, "About " + APP_NAME,
                 JOptionPane.INFORMATION_MESSAGE, new ImageIcon(icon(64)));
@@ -341,10 +342,13 @@ final class AppWindow {
         // Every checkbox below mirrors a panel setting; the menus re-read them when opened,
         // since the keys and lessons change the same settings.
         java.util.List<Toggle> toggles = new ArrayList<>();
+        UpdateBar[] updates = {null};
         Runnable quit = () -> {
             saveSettings(settings, frame, panel, toggles);
+            updates[0].beforeExit();
             System.exit(0);
         };
+        updates[0] = new UpdateBar(frame, quit, () -> panel.searchBarPanel != null && panel.searchBarPanel.isVisible());
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) { quit.run(); }
         });
@@ -604,6 +608,15 @@ final class AppWindow {
         helpMenu.addSeparator();
         helpMenu.add(aiChatItem);
         helpMenu.addSeparator();
+        JMenuItem newsItem = new JMenuItem("What's new");
+        newsItem.addActionListener(_ -> updates[0].showAllNews());
+        JMenuItem updateItem = new JMenuItem("Check for updates");
+        updateItem.addActionListener(_ -> updates[0].check(true));
+        helpMenu.add(newsItem);
+        helpMenu.add(updateItem);
+        helpMenu.add(toggle(toggles, panel, "updates.automatic", "Update automatically", 0,
+                () -> updates[0].automatic, v -> updates[0].automatic = v));
+        helpMenu.addSeparator();
         helpMenu.add(aboutItem);
 
         // Missions menu — real spacecraft flown inside this view
@@ -854,7 +867,10 @@ final class AppWindow {
 
         // Main content with top bar + simulation panel
         JPanel content = new JPanel(new BorderLayout());
-        content.add(topBar, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(updates[0], BorderLayout.NORTH);
+        top.add(topBar, BorderLayout.CENTER);
+        content.add(top, BorderLayout.NORTH);
 
         // Left navigation: hierarchical planet→moon tree
         JPanel leftNav = new JPanel(new BorderLayout());
@@ -1072,6 +1088,7 @@ final class AppWindow {
         frame.setVisible(true);
         // Give the canvas keyboard focus so shortcuts work immediately.
         SwingUtilities.invokeLater(panel::requestFocusInWindow);
+        updates[0].start();
         // -Dsss.lesson=N starts lesson N (1-based) at start-up; 0 = just open the lesson list.
         String lessonProp = System.getProperty("sss.lesson");
         if (lessonProp != null) {

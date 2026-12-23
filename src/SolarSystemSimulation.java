@@ -10398,7 +10398,7 @@ public class SolarSystemSimulation extends JPanel
             System.setProperty("jogl.disable.opengles", "true");
         // The interactive app (no head-less mode below): start the first frame's setup now.
         if (java.util.stream.Stream.of("sss.icon", "sss.selftest", "sss.shot", "sss.missionshot", "sss.lessonshot",
-                "sss.aligncheck", "sss.bench", "sss.cine").allMatch(k -> System.getProperty(k) == null))
+                "sss.aligncheck", "sss.bench", "sss.cine", "sss.update").allMatch(k -> System.getProperty(k) == null))
             warmUpInBackground();
         // Icon mode: ray-trace Saturn as the 1024 px app icon (the .icns source, committed as
         // assets/icon/orrerium.png) and exit. It fills the 824 px grid Apple's icon template
@@ -10416,6 +10416,9 @@ public class SolarSystemSimulation extends JPanel
         // Self-test mode for packaged builds: can this install find its assets and load the
         // JOGL natives? Exit code 1 if anything is missing. CI runs the .app's launcher with it.
         if (System.getProperty("sss.selftest") != null) System.exit(selfTest() ? 0 : 1);
+        // Update without a window (scripts/test_update.sh): "now", or "restart" to start the new version too.
+        String update = System.getProperty("sss.update");
+        if (update != null) System.exit(Updater.runHeadless(update.equals("restart")) ? 0 : 1);
         // Off-screen screenshot mode: render showcase frames and exit (no UI).
         String shotDir = System.getProperty("sss.shot");
         if (shotDir != null) {

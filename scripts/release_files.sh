@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Write the two files a release needs beside its installers:
+#   latest.properties   what the app's updater (src/Updater.java) reads: the version, and each
+#                       installer's name, size and SHA-256
+#   release-notes.md    this version's section of CHANGELOG.md
+#
+# Usage: scripts/release_files.sh <version> <folder with the installers> [--allow-missing]
+#   --allow-missing     don't insist on every platform's installer (for local update tests)
+set -eo pipefail
+V="$1"; DIR="$2"; ALLOW="${3:-}"
+[ -n "$V" ] && [ -d "$DIR" ] || { echo "usage: $0 <version> <folder> [--allow-missing]" >&2; exit 2; }
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+
+sha_of() { if command -v shasum >/dev/null; then shasum -a 256 < "$1"; else sha256sum < "$1"; fi | cut -d' ' -f1; }
+
+OUT="$DIR/latest.properties"
+echo "version=$V" > "$OUT"
+add() {   # add <key> <file>
+    if [ ! -f "$DIR/$2" ]; then
+        [ "$ALLOW" = --allow-missing ] && return 0
+        echo "error: $DIR/$2 is missing" >&2; exit 1
+    fi
+    { echo "$1.file=$2"; echo "$1.size=$(wc -c < "$DIR/$2" | tr -d ' ')"; echo "$1.sha256=$(sha_of "$DIR/$2")"; } >> "$OUT"
+}
+add windows-setup    "Orrerium-$V-setup.exe"
+add windows-portable "Orrerium-$V-windows-x64.zip"
+add mac-arm64        "Orrerium-$V-MacOS-AppleSilicon.dmg"
+add mac-x64          "Orrerium-$V-MacOS-Intel.dmg"
+
+tr -d '\r' < "$HERE/CHANGELOG.md" | awk -v h="## [$V]" '
+    index($0, h) == 1 { on = 1; next }
+    /^## / { on = 0 }
+    on { print }' > "$DIR/release-notes.md"
+if [ "$ALLOW" != --allow-missing ] && ! grep -q '^- ' "$DIR/release-notes.md"; then
+    echo "error: CHANGELOG.md has no entry for $V" >&2; exit 1
+fi
+cat "$OUT"

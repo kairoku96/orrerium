@@ -102,10 +102,14 @@ underlined letter opens a menu.
 
 The packaged app is self-contained: it carries its own trimmed Java runtime, JOGL with its
 natives, FlatLaf and the `assets/` folder, so nothing else needs installing (Python is still
-only needed for the coding lesson's cells). Builds come from the **Packages** workflow on
-GitHub: open a run (Actions → Packages, or a pull request's *Checks*) and download from
-*Artifacts*: `orrerium-macos-ARM64` (Apple Silicon), `orrerium-macos-X64` (Intel Mac) or
-`orrerium-windows-x64`. Or build them yourself (below).
+only needed for the coding lesson's cells). Download it from the
+[newest release](https://github.com/kairoku96/orrerium/releases/latest), or build it yourself (below).
+
+**Updates.** From version 1.2.0 on, the app updates itself. Once a day at most it asks GitHub for a
+newer version, downloads it in the background and checks its SHA-256, then offers *Restart now* or
+*Later* (it goes in when you close the app). Lessons and cinematics are never interrupted. **Help**
+has *What's new*, *Check for updates* and the switch *Update automatically*. Versions before 1.2.0
+have no updater: install the newest release over them once.
 
 ### Windows
 
@@ -168,6 +172,29 @@ A package's runtime matches the JDK's OS and architecture, so each is built on i
 platform. The GitHub workflow (`.github/workflows/package.yml`) builds all three (Apple Silicon,
 Intel Mac, Windows x64) on a manual run, on `v*` tags (the tag sets the version), and on pull
 requests that touch the packaging.
+
+### Publishing a new version
+
+`CHANGELOG.md` has an *Unreleased* section: add a line there, in plain words, with each change users
+will notice. To publish the current commit:
+
+```powershell
+.\publish.ps1 minor -DryRun
+.\publish.ps1 minor
+```
+
+`patch`, `minor` or `major` picks the next version number; `-DryRun` runs the checks and shows the
+result without changing anything. The script stops on uncommitted changes, runs the tests, turns
+*Unreleased* into the new version (drafting it from the commit messages if it is empty) and opens it
+for editing. Once you confirm, it commits, tags `v<version>` and pushes both to `master`. The Packages
+workflow then builds every installer, updates an older build to the new one on Windows and macOS as a
+test, and only if all of that passes makes the release public, with the changelog as its notes.
+Installed copies find it within a day.
+
+Updates only go forward: to undo a bad release, publish a higher version. Whoever can push a tag to
+the repository can update every copy, so keep two-factor authentication on for the GitHub account.
+
+`scripts/test_update.sh` runs the update test on your own computer, after `./package.sh`.
 
 ### Signing and notarization (optional)
 
@@ -1097,9 +1124,14 @@ assets/icon/orrerium.png         that render at 1024 px (the .icns and window ic
 libs/                            bundled FlatLaf look-and-feel
 build.gradle / settings.gradle   Gradle build (./gradlew run)
 run.ps1                          Windows build + launch script
+CHANGELOG.md                     what changed in each version (release notes, What's new window)
+publish.ps1                      publish the current commit as a new version
+src/Updater.java, UpdateBar.java the app's self-update and its strip above the view
+scripts/release_files.sh         the update manifest and notes of a release (used by CI)
+scripts/test_update.sh           updates a real packaged app, as a test
 package.sh                       app packaging: macOS .app + .dmg, Windows .exe + .zip (jlink + jpackage)
 packaging/                       macOS signing entitlements; optional macos/Orrerium.icns, windows/Orrerium.ico overrides
-.github/workflows/package.yml    CI: builds the .dmg files and the Windows installer + zip
+.github/workflows/package.yml    CI: builds the .dmg files and the Windows installer + zip, and releases them on a tag
 ```
 
 ## License
