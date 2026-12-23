@@ -92,6 +92,358 @@ final class BlackbodyLesson extends LessonKit {
         p.label(g, 0.1, 1.05, "each curve scaled to peak at 1", DIM, 4, 0);
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step colourStep, brightStep, warmStep, marsStep, zoneStep;
+    double tempTo = Double.NaN, radiusTo = Double.NaN;
+    boolean airless;                       // planets without the warming of their air
+    int starPick;
+    static final String[] STAR_NAMES = {"The Sun", "Orange star", "Small red star", "Hot white star"};
+    static final double[][] STAR = {{T_SUN, 1}, {4500, 0.7}, {3500, 0.4}, {8500, 1.8}};
+
+    /** Eases the guided steps' star to its target; NaN = no target, so AST221's sliders keep what they set. */
+    void tick(double dt) {
+        if (!Double.isNaN(tempTo)) { temp = LessonStudio.ease(temp, tempTo, dt, 2); if (Math.abs(temp - tempTo) < 1) { temp = tempTo; tempTo = Double.NaN; } }
+        if (!Double.isNaN(radiusTo)) { radius = LessonStudio.ease(radius, radiusTo, dt, 2); if (Math.abs(radius - radiusTo) < 1e-3) { radius = radiusTo; radiusTo = Double.NaN; } }
+    }
+    void star(double T, double R) { temp = tempTo = T; radius = radiusTo = R; }
+    static String celsius(double k) { return String.format("%.0f °C", k - 273.15).replace('-', '−'); }
+
+    static String kelvin(double T) { return String.format("%,.0f K", Math.round(T / 100) * 100.0); }
+
+    static String colourName(double T) {
+        return T < 3700 ? "orange-red" : T < 5200 ? "orange" : T < 6500 ? "yellow-white" : T < 9500 ? "white" : "blue-white";
+    }
+
+    void whatIfStar(LessonStudio.R3 r) {
+        double[] c = v(starX(), 0, 0);
+        Color col = starColor(temp);
+        r.glow(c, radius * 1.9, alpha(col, 110), 0.5);
+        r.sphere(c, radius, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+        r.labelBelow(c, radius, "your star: " + kelvin(temp), col, 14f);
+        r.labelBelow(v(0, 0, 0), 1, "the Sun: 5,800 K", SUN_C, 14f);
+    }
+
+    /** How a star's light is shared among the colours: its Planck curve scaled to its own peak, over the rainbow. */
+    static void coloursInset(Graphics2D g, Rectangle b, double T) {
+        double x0 = b.x + 4, w = b.width - 8, top = b.y + 26, base = b.getMaxY() - 24;
+        for (int nm = 390; nm < 700; nm += 3) {
+            g.setColor(alpha(wave(nm), 190));
+            g.fill(new Rectangle2D.Double(x0 + w * (nm - 100) / 1400, top, 3 * w / 1400 + 0.6, base - top));
+        }
+        double pk = WIEN / T * 1e9, mx = planck(pk * 1e-9, T);
+        Path2D.Double p = new Path2D.Double();
+        for (int i = 0; i <= 200; i++) {
+            double nm = 100 + 7.0 * i, y = base - (base - top - 6) * planck(nm * 1e-9, T) / mx;
+            if (i == 0) p.moveTo(x0, y); else p.lineTo(x0 + w * (nm - 100) / 1400, y);
+        }
+        g.setColor(Color.WHITE);
+        g.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(p);
+        double px = x0 + w * (pk - 100) / 1400;
+        g.fill(new Ellipse2D.Double(px - 5, top + 1, 10, 10));
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+        FontMetrics fm = g.getFontMetrics();
+        g.drawString("peak", (float) clamp(px - fm.stringWidth("peak") / 2.0, x0, x0 + w - 40), (float) top - 6);
+        g.setFont(LessonStudio.uiFont(Font.PLAIN, 11.5f));
+        fm = g.getFontMetrics();
+        g.setColor(DIM);
+        g.drawString("ultraviolet", (float) x0, (float) base + 16);
+        g.drawString("infrared", (float) (x0 + w - fm.stringWidth("infrared")), (float) base + 16);
+        g.setColor(INK);
+        g.drawString("visible", (float) (x0 + w * 445 / 1400 - fm.stringWidth("visible") / 2.0), (float) base + 16);
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        colourStep = step("What does a star's colour tell you?", """
+                Here is the real Sun beside a star that you control. Both are the same size. Stars come in
+                different colours: some are orange-red, some yellow-white, some blue-white.
+                """)
+                .was("The Sun is (nearly) a blackbody")
+                .predict("Which star is the hottest?", 2,
+                        "The blue-white one. It is the opposite of a water tap: for stars, **red is cool and blue is hot**.",
+                        () -> tempTo = 15000,
+                        "The orange-red star", "The yellow-white star", "The blue-white star")
+                .tryIt("Slide from cool to hot. Watch the star's colour, and where the peak goes in the box.")
+                .key("A star's colour is a thermometer. **Cooler stars look redder. Hotter stars look bluer.**")
+                .more("""
+                        Every star gives off light of all colours, but not equally. The curve in the box shows how much.
+                        Its highest point slides toward blue as the star gets hotter. This is {k:Wien's law}.
+
+                        You have seen it with metal: a warm stove ring glows dull red, and a very hot wire glows
+                        white.
+
+                        People glow too, at 37 °C, but in infrared light that our eyes can't see.
+                        """)
+                .maths("""
+                        $ peak wavelength = 2,900,000 nm / temperature (K)
+
+                        **Sun:** 2,900,000 / 5,800 = 500 nm, in the middle of visible light.
+
+                        **3,000 K star:** 970 nm, in the infrared. **15,000 K star:** 190 nm, in the ultraviolet.
+
+                        Kelvins (K) are degrees Celsius plus 273.
+                        """)
+                .unit(R_SUN)
+                .cam(this::pairView)
+                .enter(() -> { sunOnly(); star(3200, 1); })
+                .controls(c -> c.slider("Your star's temperature", Math.log(2800), Math.log(20000), () -> Math.log(temp), x -> temp = tempTo = Math.exp(x), x -> kelvin(Math.exp(x))))
+                .scene((r, hud, t) -> {
+                    whatIfStar(r);
+                    hud.title("Your star", starColor(temp));
+                    hud.row("temperature", kelvin(temp));
+                    hud.row("colour", colourName(temp), starColor(temp));
+                    hud.inset("The colours in its light", 300, 200, (g, b) -> coloursInset(g, b, temp));
+                });
+
+        brightStep = step("How much brighter is a hotter star?", """
+                Now compare how much light they give off. Your star starts as a twin of the Sun: same size,
+                same temperature.
+                """)
+                .was("Stefan–Boltzmann: hot stars are fierce")
+                .predict("Make it twice as hot but keep its size. How much more light does it give off?", 2,
+                        "**16 times more!** Doubling the temperature doubles the light four times over: 2 × 2 × 2 × 2.",
+                        () -> { tempTo = 2 * T_SUN; radiusTo = 1; },
+                        "2 times", "4 times", "16 times")
+                .tryIt("Make a star that is cooler than the Sun but gives off more light. What must you change?")
+                .key("Hotter stars shine much brighter. **Twice as hot means 16 times the light.** Bigger stars shine brighter too.")
+                .more("""
+                        The total light depends on two things: how hot the surface is and how much surface there is.
+
+                        That is why a cool **red giant** can outshine the Sun: it is enormous. Red dwarfs are both cool
+                        and small, so they are very faint. Not one can be seen without a telescope.
+                        """)
+                .maths("""
+                        The {k:Stefan–Boltzmann law}, compared with the Sun:
+
+                        $ light = (radius)² × (temperature / 5,800 K)⁴
+
+                        Twice as hot: 2⁴ = 16. Twice as wide: 2² = 4. Both: 64.
+                        """)
+                .unit(R_SUN)
+                .cam(this::pairView)
+                .enter(() -> { sunOnly(); star(T_SUN, 1); })
+                .controls(c -> {
+                    c.slider("Its temperature", 3000, 12000, () -> temp, x -> temp = tempTo = x, x -> kelvin(x));
+                    c.slider("Its size", 0.2, 4, () -> radius, x -> radius = radiusTo = x, x -> String.format("%.1f times the Sun", x));
+                })
+                .scene((r, hud, t) -> {
+                    whatIfStar(r);
+                    double L = radius * radius * Math.pow(temp / T_SUN, 4);
+                    hud.title("Your star and the Sun", starColor(temp));
+                    hud.row("temperature", String.format("%.1f times the Sun's", temp / T_SUN));
+                    hud.row("width", String.format("%.1f times the Sun's", radius));
+                    hud.row("light it gives off", brightStep.predict.open() ? "?" : (L < 10 ? String.format("%.2g", L) : String.format("%,.0f", L)) + " times the Sun's", SUN_C);
+                });
+
+        warmStep = step("Which planet is the hottest?", """
+                Sunlight warms the planets. Mercury is the closest to the Sun, then Venus, then Earth, then
+                Mars.
+                """)
+                .was("How warm is each planet?")
+                .predict("Which planet has the hottest surface?", 1,
+                        "**Venus, at 464 °C.** Its thick air traps heat like a blanket. This is the {k:greenhouse effect}.",
+                        () -> airless = false,
+                        "Mercury", "Venus", "Earth")
+                .tryIt("Take away the heat trapped by the air. Which planet changes most? What happens to Earth?")
+                .key("Distance from the Sun sets how much heat a planet gets. Its **air** decides how much heat it keeps.")
+                .more("""
+                        Earth's greenhouse effect warms us by about 33 degrees. Without it, the average would be
+                        −18 °C and the oceans would freeze.
+
+                        Mercury has almost no air. Its days reach 430 °C, but its nights fall to −180 °C.
+
+                        The giant planets have no solid surface, so their temperatures are for their cloud tops.
+                        Jupiter, Saturn and Neptune also give off heat from inside.
+                        """)
+                .maths("""
+                        Without a greenhouse effect, a planet's temperature in kelvins is about
+
+                        $ T = 279 K × (1 − A)^¼ / √d
+
+                        where **d** is its distance in AU and **A** is the share of sunlight it reflects.
+
+                        For Earth, d = 1 and A = 0.31, so T = 254 K, or −19 °C.
+                        """)
+                .unit(AU).symbols(17)
+                .cam(() -> zone == 0 ? new double[]{0, 0, 1.7 * AU, 25, 0} : new double[]{0, 0, 31 * AU, 30, 0})
+                .enter(() -> { host.showOnly(null, PLANETS); host.setOrbits(true, false); host.setTime(5 * DAY); zone = 0; airless = false; })
+                .controls(c -> {
+                    c.toggle("Take away the heat trapped by air (what-if)", () -> airless, x -> airless = x);
+                    c.choices("Show", new String[]{"Inner planets", "Outer planets"}, () -> zone, k -> zone = k);
+                })
+                .scene((r, hud, t) -> {
+                    boolean told = !warmStep.predict.open();
+                    hud.title(airless ? "Average, without trapped heat" : "Average temperature", ORANGE);
+                    orbits(r, PLANETS);
+                    for (int i = zone * 4; i < zone * 4 + 4; i++) {
+                        double[] p = pos(host.state(PLANETS[i]));
+                        double k = airless ? tEq(T_SUN, R_SUN, ALBEDO[i], len(p)) : T_MEAS[i];
+                        String deg = told ? celsius(k) : "?";
+                        r.label(scaleV(p, 1 / AU), PLANETS[i] + (told ? ": " + deg : ""), heat(told ? k : 288), 14f, 0, i == 4 || i == 5 ? 38 : 32);
+                        hud.row(PLANETS[i], deg, heat(told ? k : 288));
+                    }
+                    hud.note(SIZES);
+                });
+
+        marsStep = step("Does Mars get warmer when it is closer?", """
+                Mars's orbit is stretched. Its distance from the Sun changes from **207** to **249** million km
+                and back again in each Martian year.
+                """)
+                .was("An eccentric orbit: Mars's seasons of distance")
+                .predict("How much warmer is Mars at its closest than at its farthest?", 1,
+                        "About **20 degrees**. It gets 45% more sunlight at its closest point.",
+                        () -> { host.setTime(0); glideTo(host.simTime() + toPeri(), 6); },
+                        "No warmer", "About 20 degrees", "About 200 degrees")
+                .tryIt("Play a Martian year. Watch its distance and its temperature together.")
+                .key("A planet on a stretched orbit warms up when it is close to the Sun and cools when it is far away.")
+                .more("""
+                        On Earth this hardly matters, because our orbit is almost a circle. Our seasons come from the
+                        tilt of Earth's axis.
+
+                        Mars is tilted too, by 25°. Its southern summer comes when it is closest to the Sun, so it is
+                        hotter than the northern summer. That is when huge dust storms can cover the whole planet.
+                        """)
+                .unit(AU).symbols(22)
+                .cam(() -> new double[]{0, 0, 1.95 * AU, 22, 0})
+                .enter(() -> { host.showOnly(null, "Mars"); host.setOrbits(true, false); host.setTime(0); jumpTo(host.simTime() + toPeri() - 250 * DAY); })
+                .controls(c -> c.play("Play a Martian year", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 45 * DAY : 0)))
+                .scene((r, hud, t) -> {
+                    int i = host.planet("Mars");
+                    double[] P = scaleV(host.planetOrbit(i, 0), 1 / AU), Q = scaleV(host.planetOrbit(i, Math.PI), 1 / AU);
+                    double[] m = scaleV(pos(host.state("Mars")), 1 / AU);
+                    boolean told = !marsStep.predict.open();
+                    double now = tEq(T_SUN, R_SUN, ALBEDO[3], len(m) * AU);
+                    orbits(r, "Mars");
+                    r.line(v(0, 0, 0), P, PERI_C, 3f, false);
+                    r.line(v(0, 0, 0), Q, APO_C, 3f, false);
+                    r.label(P, "closest" + (told ? ": " + celsius(tEq(T_SUN, R_SUN, ALBEDO[3], len(P) * AU)) : ""), PERI_C, 14f, 0, -34);
+                    r.label(Q, "farthest" + (told ? ": " + celsius(tEq(T_SUN, R_SUN, ALBEDO[3], len(Q) * AU)) : ""), APO_C, 14f, 0, -34);
+                    r.label(m, "Mars", planetColor("Mars"), 14f, 0, 34);
+                    hud.title("Mars now", ORANGE);
+                    hud.row("distance", String.format("%.0f million km", len(m) * AU / 1e9));
+                    hud.row("average temperature", told ? celsius(now) : "?", ORANGE);
+                    hud.note("Mars is drawn far too big so you can see it. Its orbit is to scale.");
+                });
+
+        zoneStep = step("Where could another Earth be?", """
+                In the green ring, a planet like Earth could have **liquid water**. This is called the
+                {k:habitable zone}. Here it is around the Sun.
+                """)
+                .was("Around a different star")
+                .predict("Swap the Sun for a small, cool, red star. Where does the green ring go?", 0,
+                        "Much closer in. A small red star gives off so little light that a planet must huddle close to stay warm.",
+                        () -> pickStar(2),
+                        "Closer to the star", "Farther from the star", "It stays in the same place")
+                .tryIt("Try each star. Which one would put Earth's orbit in the green ring?")
+                .key("Every star has a zone where water could be liquid. It is **close to faint stars** and **far from bright ones**.")
+                .more("""
+                        Most stars are small and red, so many of the planets we find in habitable zones are very close
+                        to their stars. Such a planet may always keep the same side facing its star, as the Moon does
+                        with Earth.
+
+                        Being in the zone isn't enough. A planet also needs the right air. The Moon is in the Sun's
+                        habitable zone, but it is dry.
+                        """)
+                .maths("""
+                        The ring moves with the square root of the star's light, compared with the Sun:
+
+                        $ distance = √(star's light) × 0.95 to 1.67 AU
+
+                        The small red star gives off 2% of the Sun's light, and √0.02 = 0.15. Its ring runs from about
+                        0.14 to 0.25 AU.
+                        """)
+                .unit(AU).symbols(15)
+                .cam(() -> new double[]{0, 0, clamp(1.95 * Math.sqrt(light()), 0.42, 20) * AU, 25, 0})
+                .enter(() -> { host.showOnly(null, "Mercury", "Venus", "Earth", "Mars"); host.setOrbits(true, false); host.setTime(5 * DAY); pickStar(0); })
+                .controls(c -> c.choices("Put this star in the Sun's place", STAR_NAMES, () -> starPick, this::pickStar))
+                .scene((r, hud, t) -> {
+                    double k = Math.sqrt(light()), in = 0.95 * k, out = 1.67 * k;
+                    int n = 90;
+                    for (int i = 0; i < n; i++) {
+                        double a = 2 * Math.PI * i / n, b = 2 * Math.PI * (i + 1) / n;
+                        r.poly(new double[][]{v(in * Math.cos(a), in * Math.sin(a), 0), v(out * Math.cos(a), out * Math.sin(a), 0),
+                                v(out * Math.cos(b), out * Math.sin(b), 0), v(in * Math.cos(b), in * Math.sin(b), 0)}, new Color(90, 220, 130, 62), null, 0, 0.3);
+                    }
+                    r.polyline(ringOf(in), true, GREEN, 1.8f, false);
+                    r.polyline(ringOf(out), true, GREEN, 1.8f, false);
+                    r.label(v(0, (in + out) / 2, 0), "habitable zone", GREEN, 14f, 0, 0);
+                    names(r, 15, "Mercury", "Venus", "Earth", "Mars");
+                    if (starPick > 0) r.dot(v(0, 0, 0), 9 + 4 * radius, starColor(temp), -5);
+                    hud.title(STAR_NAMES[starPick], starColor(temp));
+                    hud.row("temperature", kelvin(temp));
+                    hud.row("light it gives off", light() < 0.995 ? String.format("%.0f%% of the Sun's", 100 * light()) : light() < 1.01 ? "1 Sun" : String.format("%.0f times the Sun's", light()));
+                    hud.row("habitable zone", String.format("%.2f to %.2f AU", in, out), GREEN);
+                    hud.note("Our planets' orbits are shown for comparison. Planets are drawn far too big.");
+                });
+
+        ast101(s, colourStep, brightStep, warmStep, marsStep, zoneStep,
+                step("Check: a red star and a blue star", """
+                        You look up and see two stars. One is **orange-red**. The other is **blue-white**.
+                        """)
+                .reviews("What does a star's colour tell you?")
+                .unit(AU)
+                .cam(() -> MagnitudeLesson.ATOM_CAM)
+                .enter(() -> { sunOnly(); star(3200, 1); })
+                .quiz("Which one is hotter?", 1,
+                      "Blue-white stars are the hottest. Their surfaces can be 10,000 K or more. Orange-red stars are about 3,000 K.",
+                      "The orange-red star", "The blue-white star", "You can't tell from the colour")
+                .why("On a tap red means hot. For stars it is the other way around.",
+                     null,
+                     "You can. Colour is how astronomers take a star's temperature from far away.")
+                .scene((r, hud, t) -> {
+                    double[] a = add(MagnitudeLesson.ATOM, v(0.3, 0, 0)), b = add(MagnitudeLesson.ATOM, v(-0.3, 0, 0));
+                    Color red = starColor(3200), blue = starColor(15000);
+                    r.glow(a, 0.36, alpha(red, 110), 0.5); r.glow(b, 0.36, alpha(blue, 110), 0.5);
+                    r.sphere(a, 0.2, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(red, 0.5 + 0.5 * mu));
+                    r.sphere(b, 0.2, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(blue, 0.5 + 0.5 * mu));
+                    r.labelBelow(a, 0.2, "orange-red star", red, 14f);
+                    r.labelBelow(b, 0.2, "blue-white star", blue, 14f);
+                }),
+
+                step("Check: hotter than Mercury", """
+                        Mercury is much closer to the Sun than Venus is. Yet Venus is hotter.
+                        """)
+                .reviews("Which planet is the hottest?")
+                .unit(AU).symbols(20)
+                .cam(() -> new double[]{0, 0, 0.95 * AU, 25, 0})
+                .enter(() -> { host.showOnly(null, "Mercury", "Venus"); host.setOrbits(true, false); host.setTime(3 * DAY); })
+                .quiz("Why is Venus so hot?", 2,
+                      "Its thick air, mostly carbon dioxide, lets sunlight in but keeps heat from getting out: the greenhouse effect.",
+                      "It is bigger than Mercury", "It makes its own light", "Its thick air traps heat")
+                .why("Size isn't the reason. Jupiter is the biggest planet, and its cloud tops are freezing.",
+                     "Planets don't make their own light. They reflect sunlight.",
+                     null)
+                .scene((r, hud, t) -> { names(r, 20, "Mercury", "Venus"); hud.note(SIZES); }));
+
+        ast101(s, brightStep.exam("A cool star that outshines the Sun", """
+                        Some red stars are **cooler** than the Sun, but they give off hundreds of times more light.
+                        """, null, () -> { tempTo = 3500; radiusTo = 4; })
+                .quiz("How can that be?", 2,
+                      "They are enormous. Each square metre gives off less light than the Sun's, but there are far more square metres. Here a star just 4 times as wide as the Sun already gives off more light.",
+                      "Red light is brighter than yellow light", "They are closer to us", "They are much bigger than the Sun", "They are hotter inside")
+                .why("Red is the colour of the **coolest** stars. Each square metre of them gives off less light.",
+                     "Being closer makes a star **look** brighter. It doesn't change how much light it gives off.",
+                     null,
+                     "The light comes from the surface, and that is cooler than the Sun's. What else could be different?"));
+    }
+
+    double light() { return radius * radius * Math.pow(temp / T_SUN, 4); }
+    void pickStar(int k) { starPick = k; tempTo = STAR[k][0]; radiusTo = STAR[k][1]; }
+    static double[][] ringOf(double q) {
+        double[][] p = new double[140][];
+        for (int i = 0; i < 140; i++) p[i] = v(q * Math.cos(2 * Math.PI * i / 140), q * Math.sin(2 * Math.PI * i / 140), 0);
+        return p;
+    }
+    /** From icy blue to hot orange, for a temperature label (K). */
+    static Color heat(double k) { return k < 180 ? new Color(150, 200, 255) : k < 265 ? new Color(190, 225, 255) : k < 320 ? new Color(170, 240, 170) : new Color(255, 160, 90); }
+    /** Seconds until Mars is next at its closest point to the Sun. */
+    double toPeri() {
+        int i = host.planet("Mars");
+        double E = host.planetEccAnomaly(i), M = E - host.planetEcc(i) * Math.sin(E), P = 686.98 * DAY;
+        return (1 - (((M / (2 * Math.PI)) % 1) + 1) % 1) * P;
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
 
@@ -345,6 +697,7 @@ final class BlackbodyLesson extends LessonKit {
                      "A peak near 1 mm belongs to something only a few kelvin above absolute zero, like the cosmic microwave background. Check the powers of ten in Wien's law.")
                 .scene((r, hud, t) -> hud.inset("Planck curve", 290, 220, (g, b) -> planckInset(g, b, 5800))));
 
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "Hot Bodies Glow",
                 "Blackbodies: Planck, Wien and Stefan–Boltzmann",
                 LessonStudio.SHOW_BEYOND_SLIDES
@@ -353,7 +706,7 @@ final class BlackbodyLesson extends LessonKit {
                     + "around a cooler star."
                     : "Read the Sun's temperature off its spectrum with Planck's and Wien's laws, then put a "
                     + "red dwarf beside it and compare their surface fluxes and luminosities.",
-                new Color(255, 120, 90), s, _ -> { });
+                new Color(255, 120, 90), s, this::tick);
     }
 
     static String fmtRatio(double x) {

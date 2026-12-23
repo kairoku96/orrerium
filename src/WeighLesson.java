@@ -72,6 +72,364 @@ final class WeighLesson extends LessonKit {
         return new double[]{4 * Math.PI * Math.PI * a * a * a / (G * P * P), a, rP, rC};
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step raceStep, pullStep, jupStep, balStep, heavyStep;
+    int racer = 4, moon = 0;
+    double raceT0;                        // when the race started (sim s)
+    boolean letGo; double letT; double[] letP, letV;
+    static final double GM_E = 3.986004e14;
+    static final Color GHOST = new Color(200, 170, 255);
+
+    void startRace(int k) { racer = k; raceT0 = host.simTime(); host.setTime(P_YR[k] * YEAR / 14); }
+    static String years(double y) { return y < 1.9 ? String.format("%.0f days", y * 365.25) : String.format(y < 20 ? "%.1f years" : "%.0f years", y); }
+    double auOf(int k) { return host.planetA(host.planet(PLANETS[k])) / AU; }
+
+    /** The part of planet k's orbit covered since the race began (at most one lap). */
+    void lap(LessonStudio.R3 r, int k) {
+        double t1 = host.simTime(), dt = Math.min(t1 - raceT0, P_YR[k] * YEAR);
+        if (dt <= 0) return;
+        int n = Math.max(2, (int) (120 * dt / (P_YR[k] * YEAR)));
+        double[][] p = new double[n + 1][];
+        for (int i = 0; i <= n; i++) p[i] = scaleV(pos(host.stateAt(PLANETS[k], raceT0 + dt * i / n)), 1 / AU);
+        r.polyline(p, false, planetColor(PLANETS[k]), 4f, false);
+    }
+    static double[][] circle(double q) {
+        double[][] p = new double[120][];
+        for (int i = 0; i < 120; i++) p[i] = v(q * Math.cos(2 * Math.PI * i / 120), q * Math.sin(2 * Math.PI * i / 120), 0);
+        return p;
+    }
+    void setMass(double x) {
+        double[] e = pos(host.state("Earth"));
+        massRatio = x; phase0 = Math.atan2(e[1], e[0]); t0 = host.simTime();
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        final double KM = 1e6;      // 1000 km
+
+        raceStep = step("How long is a year on Jupiter?", """
+                A planet's **year** is the time it takes to go once around the Sun. Jupiter is about **5 times**
+                farther from the Sun than Earth is.
+                """)
+                .was("Kepler's third law")
+                .predict("How long does Jupiter take to go around once?", 2,
+                        "**12 years.** Its path is 5 times longer, and it also moves more slowly.",
+                        () -> startRace(4),
+                        "1 Earth year", "5 Earth years", "12 Earth years")
+                .tryIt("Race Earth against other planets. How many Earth years is one trip for **Saturn**?")
+                .key("The farther a planet is from the Sun, the longer its year. It has farther to go **and** it moves more slowly.")
+                .more("""
+                        Far from the Sun its pull is weaker, so a planet there moves more slowly.
+
+                        Kepler found the exact pattern in 1619. It is called **Kepler's third law**, and it works for
+                        every planet, asteroid and comet.
+
+                        Neptune takes 165 years. It has gone around only once since it was discovered in 1846.
+                        """)
+                .maths("""
+                        With the year **P** in Earth years and the distance **a** in AU,
+
+                        $ P² = a³
+
+                        **Jupiter:** a = 5.2, so a³ = 5.2 × 5.2 × 5.2 = 141. P² = 141, so P = √141 = 11.9 years.
+                        """)
+                .unit(AU).symbols(16)
+                .cam(() -> new double[]{0, 0, 1.14 * Math.max(1.4, auOf(racer)) * AU, 25, 0})
+                .enter(() -> { host.showOnly(null, PLANETS); host.setOrbits(true, false); racer = 4; raceT0 = host.simTime(); host.setTime(0); })
+                .live(() -> { if (host.timeScale() > 0 && host.simTime() > raceT0 + P_YR[racer] * YEAR * 1.15) raceT0 = host.simTime(); })
+                .controls(c -> {
+                    String[] n = {"Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Neptune"};
+                    int[] of = {0, 1, 3, 4, 5, 7};
+                    c.choices("Race Earth against", n, () -> { for (int i = 0; i < 6; i++) if (of[i] == racer) return i; return -1; }, k -> startRace(of[k]));
+                    c.play("Start the race", "Pause", () -> host.timeScale() > 0, on -> { if (on) startRace(racer); else host.setTime(0); });
+                })
+                .scene((r, hud, t) -> {
+                    lap(r, 2); lap(r, racer);
+                    names(r, 16, "Earth", PLANETS[racer]);
+                    double y = (host.simTime() - raceT0) / YEAR;
+                    boolean told = !raceStep.predict.open();
+                    hud.title("Earth against " + PLANETS[racer], ACCENT);
+                    hud.row("years gone by", String.format("%.1f", y));
+                    hud.row("trips by Earth", String.format("%.1f", y / P_YR[2]), planetColor("Earth"));
+                    hud.row("trips by " + PLANETS[racer], String.format("%.2f", y / P_YR[racer]), planetColor(PLANETS[racer]));
+                    hud.gap();
+                    hud.row("distance from the Sun", au(auOf(racer)));
+                    hud.row("one trip takes", told ? years(P_YR[racer]) : "?", SUN_C);
+                    hud.note(SIZES);
+                });
+
+        pullStep = step("What keeps Earth in its orbit?", """
+                Earth moves at **30 km every second** (green arrow). The whole time, the Sun's gravity pulls
+                it inward (orange arrow).
+                """)
+                .was("Newton weighs the Sun")
+                .predict("What would Earth do if the Sun's pull suddenly stopped?", 0,
+                        "It would fly off in a straight line. The Sun's pull is what keeps bending its path into an orbit.",
+                        () -> release(true),
+                        "Fly off in a straight line", "Fall into the Sun", "Keep going around")
+                .tryIt("Switch the Sun's pull off and on. Compare the what-if Earth with the real one.")
+                .key("Gravity bends a planet's path into an orbit. The stronger the pull, the faster it must move. So an orbit tells us the **mass** in the middle.")
+                .more("""
+                        Isaac Newton worked this out in the 1680s. From Earth's distance and the length of our
+                        year we can find how hard the Sun pulls, and so how much it weighs: **330,000 Earths**.
+
+                        You can feel the same thing when you swing a ball on a string. Your hand is the pull. Let
+                        go and the ball flies off straight.
+                        """)
+                .maths("""
+                        $ M = 4π² a³ / (G P²)
+
+                        Distance a = 1.496 × 10¹¹ m, year P = 3.156 × 10⁷ s, G = 6.674 × 10⁻¹¹
+
+                        The Sun's mass is **M = 1.99 × 10³⁰ kg**.
+                        """)
+                .unit(AU).symbols(20)
+                .cam(() -> new double[]{0, 0, 1.5 * AU, 20, 0})
+                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, false); host.setTime(12 * DAY); letGo = false; })
+                .live(() -> { if (letGo && host.simTime() - letT > 105 * DAY) release(true); })
+                .controls(c -> {
+                    c.toggle("Switch off the Sun's pull (what-if)", () -> letGo, this::release);
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 12 * DAY : 0));
+                })
+                .scene((r, hud, t) -> {
+                    double[] st = host.state("Earth"), p = scaleV(pos(st), 1 / AU), d = norm(vel(st));
+                    r.arrow(p, add(p, scaleV(d, 0.42)), GREEN, 4f);
+                    r.label(add(p, scaleV(d, 0.42)), "motion", GREEN, 14f, 0, -18);
+                    r.arrow(p, scaleV(p, 0.6), ORANGE, 4f);
+                    r.label(scaleV(p, 0.58), "Sun's pull", ORANGE, 14f, 0, 22);
+                    if (letGo) {
+                        double[] g = add(letP, scaleV(letV, host.simTime() - letT));
+                        r.line(letP, g, GHOST, 2.4f, true);
+                        r.dot(g, 10, GHOST);
+                        r.label(g, "Earth with no pull", GHOST, 14f, 0, -24);
+                    }
+                    names(r, 20, "Earth");
+                    hud.title("Earth's orbit", ACCENT);
+                    hud.row("Earth's speed", String.format("%.0f km/s", len(vel(st)) / 1e3), GREEN);
+                    hud.row("Sun's pull", letGo ? "off (what-if)" : "on", ORANGE);
+                    hud.note("Earth is drawn far too big so you can see it.");
+                });
+
+        jupStep = step("How can you weigh Jupiter?", """
+                Nobody can put Jupiter on a scale. But it has **moons**, and we can time how fast they go
+                around it. These are the four that Galileo found in 1610.
+                """)
+                .was("Weigh Jupiter with its moons")
+                .predict("We weigh Jupiter using fast, close Io. Then with slow, distant Callisto. What do we get?", 1,
+                        "The same answer both times: **318 Earths**. Every moon feels the pull of the same Jupiter.",
+                        () -> moon = 3,
+                        "Io gives a heavier Jupiter", "The same answer", "Callisto gives a heavier Jupiter")
+                .tryIt("Pick each moon in turn. What changes, and what stays the same?")
+                .key("Anything in orbit can weigh what it goes around. You only need its **distance** and the **time** for one trip.")
+                .more("""
+                        This is how we know the mass of nearly everything in space: the Sun from its planets,
+                        planets from their moons, and stars from their companions.
+
+                        Planets with no moons, like Venus, were weighed by the way they pull on passing
+                        spacecraft.
+                        """)
+                .maths("""
+                        $ M = 4π² a³ / (G P²)
+
+                        **Io:** a = 422,000 km, P = 1.77 days
+
+                        **Callisto:** a = 1,883,000 km, P = 16.7 days
+
+                        Both give M = 1.9 × 10²⁷ kg.
+                        """)
+                .unit(KM)
+                .cam("Jupiter", () -> new double[]{0, 0, moon < 2 ? 1.05e9 : 2.1e9, 20, 0})
+                .enlarge("Jupiter", () -> 2.0)
+                .enter(() -> { host.showOnly(null, "Jupiter"); host.setOrbits(false, false); host.setTime(0.4 * DAY); traceGalilean(); moon = 0; })
+                .controls(c -> {
+                    c.choices("Weigh Jupiter with", GALILEAN, () -> moon, k -> moon = k);
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 0.4 * DAY : 0));
+                })
+                .scene((r, hud, t) -> {
+                    double[] J = scaleV(pos(host.state("Jupiter")), 1 / KM);
+                    for (int k = 0; k < 4; k++) {
+                        double[][] pts = new double[galPath[k].length][];
+                        for (int i = 0; i < pts.length; i++) pts[i] = add(J, scaleV(galPath[k][i], 1 / KM));
+                        boolean on = k == moon;
+                        r.polyline(pts, true, alpha(MOON_C[k], on ? 255 : 90), on ? 3f : 1.4f, false);
+                        double[] m = scaleV(pos(host.state(GALILEAN[k])), 1 / KM);
+                        r.dot(m, on ? 9 : 6, MOON_C[k]);
+                        if (on) r.line(J, m, alpha(MOON_C[k], 200), 1.8f, true);
+                        r.label(m, GALILEAN[k], MOON_C[k], on ? 15f : 13f, 0, 24);
+                    }
+                    double a = semiMajor(galPath[moon]), P = P_GAL[moon] * DAY, M = 4 * Math.PI * Math.PI * a * a * a / (P * P);
+                    hud.title("Weighing Jupiter with " + GALILEAN[moon], MOON_C[moon]);
+                    hud.row("distance", String.format("%,d km", Math.round(a / 1e6) * 1000));
+                    hud.row("time for one trip", String.format("%.1f days", P_GAL[moon]));
+                    hud.row("so Jupiter's mass is", jupStep.predict.open() ? "?" : String.format("%.0f Earths", M / GM_E), SUN_C);
+                    hud.note("Jupiter is drawn 2 times too big and its moons bigger still. The orbits are to scale.");
+                });
+
+        balStep = step("What do Pluto and its moon go around?", """
+                Pluto's moon **Charon** is half as wide as Pluto, which is huge for a moon. Here they are at
+                their real sizes and distance.
+                """)
+                .was("Pluto and Charon weigh each other")
+                .predict("What point does Charon circle?", 1,
+                        "A balance point in the empty space between them. Pluto circles it too! It is called the {k:centre of mass}.",
+                        () -> host.setTime(0.8 * DAY),
+                        "The centre of Pluto", "A point between them", "The centre of the Sun")
+                .tryIt("Play it and watch the white cross. Which body stays closer to it?")
+                .key("Two bodies in orbit both circle their shared **centre of mass**. The heavier one is closer to it and moves less.")
+                .more("""
+                        It works like a seesaw. A heavy person has to sit close to the middle to balance a light
+                        one.
+
+                        Pluto is 8 times heavier than Charon, so Charon is 8 times farther from the cross.
+
+                        The Moon and Earth do this too, but Earth is so much heavier that the balance point is
+                        inside Earth.
+                        """)
+                .maths("""
+                        $ mass₁ × distance₁ = mass₂ × distance₂
+
+                        Pluto is about 2,100 km from the cross and Charon about 17,500 km. 17,500 / 2,100 = 8, so
+                        Pluto has about 8 times Charon's mass.
+                        """)
+                .unit(KM)
+                .cam("bary:Pluto", () -> camGoal)
+                .enter(() -> { host.showOnly(null, "Pluto"); host.setOrbits(false, false); host.setTime(0); traceCharon(); camGoal[2] = 2.15e7; })
+                .controls(c -> c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 0.8 * DAY : 0)))
+                .scene((r, hud, t) -> {
+                    double[] B = scaleV(pos(host.systemBaryAt("Pluto", host.simTime())), 1 / KM);
+                    double[] C = scaleV(pos(host.state("Charon")), 1 / KM), P = scaleV(pos(host.state("Pluto")), 1 / KM);
+                    boolean told = !balStep.predict.open();
+                    double[] pc = plutoCharon();
+                    if (told) {
+                        double[][] cp = new double[charonPath.length][], pp = new double[plutoPath.length][];
+                        for (int i = 0; i < cp.length; i++) { cp[i] = add(B, scaleV(charonPath[i], 1 / KM)); pp[i] = add(B, scaleV(plutoPath[i], 1 / KM)); }
+                        r.polyline(cp, true, VIOLET, 2.2f, false);
+                        r.polyline(pp, true, SUN_C, 2.2f, false);
+                        r.line(P, C, alpha(INK, 170), 1.6f, true);
+                        double[] x = scaleV(norm(sub(C, P)), 0.75), n = norm(cross(sub(cp[0], B), sub(cp[cp.length / 4], B))), y = cross(n, x);
+                        r.line(add(B, add(x, y)), sub(B, add(x, y)), Color.WHITE, 3f);
+                        r.line(add(B, sub(x, y)), sub(B, sub(x, y)), Color.WHITE, 3f);
+                        r.label(B, "centre of mass", Color.WHITE, 14f, 120, 0);
+                    }
+                    r.label(add(P, scaleV(norm(sub(P, C)), 2.6)), "Pluto", SUN_C, 14f, 0, 0);
+                    r.label(add(C, scaleV(norm(sub(C, P)), 1.9)), "Charon", VIOLET, 14f, 0, 0);
+                    hud.title("Pluto and Charon", VIOLET);
+                    hud.row("one trip takes", String.format("%.1f days", P_CHARON));
+                    if (told) {
+                        hud.row("Pluto to the cross", String.format("%,d km", Math.round(pc[2] / 1e5) * 100), SUN_C);
+                        hud.row("Charon to the cross", String.format("%,d km", Math.round(pc[3] / 1e5) * 100), VIOLET);
+                    }
+                });
+
+        heavyStep = step("What if the Sun were heavier?", """
+                The violet planet is a **what-if** Earth. It is just as far from its star as we are from the Sun.
+                You choose how heavy its star is.
+                """)
+                .predict("Make the star twice as heavy as the Sun. The planet's year gets…", 0,
+                        "Shorter: **258 days**. A heavier star pulls harder, so the planet must move faster to stay in orbit.",
+                        () -> setMass(2),
+                        "Shorter", "Longer", "It stays the same")
+                .tryIt("Change the star's mass. Can you make the year last half as long as ours?")
+                .key("A heavier star pulls harder, so its planets go around faster. Timing a planet tells us how heavy its star is.")
+                .more("""
+                        Astronomers do this with planets around other stars. They can't visit the star, but they can
+                        time the planet and work out the star's mass.
+
+                        To halve the year at the same distance, the star must be 4 times as heavy as the Sun.
+                        """)
+                .maths("""
+                        With the star's mass **M** in Suns, at Earth's distance:
+
+                        $ year = 365 days / √M
+
+                        For M = 2, that is 365 / 1.41 = 258 days. For M = 4, 365 / 2 = 183 days.
+                        """)
+                .unit(AU).symbols(18)
+                .cam(() -> new double[]{0, 0, 1.3 * AU, 15, 0})
+                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, false); host.setTime(25 * DAY); setMass(1); })
+                .controls(c -> {
+                    c.slider("Star's mass", 0.25, 4, () -> massRatio, this::setMass, x -> String.format("%.2f Suns", x));
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 25 * DAY : 0));
+                })
+                .scene((r, hud, t) -> {
+                    double P = Math.sqrt(1 / massRatio) * YEAR, th = phase0 + 2 * Math.PI * (host.simTime() - t0) / P;
+                    double q = 1.09;                             // drawn just outside, so the two never overlap
+                    double[] g = v(q * Math.cos(th), q * Math.sin(th), 0);
+                    r.polyline(circle(q), true, alpha(VIOLET, 170), 1.8f, true);
+                    r.dot(g, 12, GHOST);
+                    r.label(g, "what-if Earth", VIOLET, 14f, 0, -26);
+                    names(r, 18, "Earth");
+                    hud.title("Two years compared", VIOLET);
+                    hud.row("star's mass", String.format("%.2f Suns", massRatio));
+                    hud.row("what-if year", heavyStep.predict.open() ? "?" : String.format("%.0f days", P / DAY), VIOLET);
+                    hud.row("our year", "365 days", ACCENT);
+                    hud.note("Both are at Earth's distance. The violet path is drawn a little outside so you can see both.");
+                });
+
+        ast101(s, raceStep, pullStep, jupStep, balStep, heavyStep,
+                step("Check: a planet four times as far", """
+                        Imagine a new planet **4 times** farther from the Sun than Earth, between Mars and Jupiter.
+                        """)
+                .reviews("How long is a year on Jupiter?")
+                .unit(AU).symbols(16)
+                .cam(() -> new double[]{0, 0, 5.9 * AU, 25, 0})
+                .enter(() -> { host.showOnly(null, "Earth", "Mars", "Jupiter"); host.setOrbits(true, false); host.setTime(20 * DAY); })
+                .quiz("How long is its year?", 1,
+                      "8 years. It has a path 4 times as long and moves at half Earth's speed. With Kepler's law: 4 × 4 × 4 = 64, and √64 = 8.",
+                      "4 years", "8 years", "16 years", "1 year")
+                .why("That would be right if it moved as fast as Earth. Farther planets move more slowly.",
+                     null,
+                     "Too long. Work out 4 × 4 × 4 = 64, then take the square root.",
+                     "Farther planets take longer. Mars, at 1.5 times our distance, already takes almost 2 years.")
+                .scene((r, hud, t) -> {
+                    r.polyline(circle(4), true, VIOLET, 2.4f, true);
+                    double th = 2 * Math.PI * host.simTime() / (8 * YEAR);
+                    double[] p = v(4 * Math.cos(th), 4 * Math.sin(th), 0);
+                    r.dot(p, 11, GHOST);
+                    r.label(p, "new planet", VIOLET, 14f, 0, -26);
+                    names(r, 16, "Earth", "Mars", "Jupiter");
+                    hud.note(SIZES);
+                }),
+
+                step("Check: a heavier host star", """
+                        Two planets are the same distance from their stars. One star is the Sun. The other is
+                        **twice as heavy**.
+                        """)
+                .reviews("What if the Sun were heavier?")
+                .unit(AU).symbols(18)
+                .cam(() -> new double[]{0, 0, 1.3 * AU, 15, 0})
+                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, false); host.setTime(0); })
+                .quiz("Which planet has the shorter year?", 1,
+                      "The heavier star pulls harder, so its planet has to move faster and gets around sooner.",
+                      "The one around the Sun", "The one around the heavier star", "They are the same")
+                .why("The Sun pulls less hard than the heavier star, so Earth moves more slowly.",
+                     null,
+                     "Distance isn't everything. The star's mass sets how hard it pulls.")
+                .scene((r, hud, t) -> {
+                    names(r, 18, "Earth");
+                    hud.note("Earth is drawn far too big so you can see it.");
+                }));
+
+        ast101(s, jupStep.exam("Mars and Venus", """
+                        Here is how we weigh Jupiter. Mars has two small moons, and Venus has none. Before any spacecraft
+                        went there, astronomers knew the mass of Mars much better than the mass of Venus.
+                        """, null, () -> moon = 3)
+                .quiz("Why was Mars easier to weigh?", 2,
+                      "A moon feels its planet's pull. From its distance and the time for one trip we can work out the planet's mass, just as we can for Jupiter.",
+                      "Mars is bigger than Venus", "Mars is closer to the Sun", "We could time its moons", "Its red colour shows what it is made of")
+                .why("Mars is only about half as wide as Venus. What can you do with a moon?",
+                     "Mars is farther from the Sun than Venus is. What does Mars have that Venus doesn't?",
+                     null,
+                     "Colour doesn't tell us a mass. What feels the planet's gravity?"));
+    }
+
+    /** Let a what-if Earth go: from here it moves in a straight line at the speed it had. */
+    void release(boolean on) {
+        letGo = on;
+        double[] st = host.state("Earth");
+        letT = host.simTime(); letP = scaleV(pos(st), 1 / AU); letV = scaleV(vel(st), 1 / AU);
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
         final double KM = 1e6;      // 1000 km
@@ -356,6 +714,7 @@ final class WeighLesson extends LessonKit {
                     r.labelBelow(v(0, 0, 0), R_SUN / AU, "a star of 2 solar masses in the Sun's place", SUN_C, 12f);
                 }));
 
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "Weighing the Solar System",
                 "Kepler's third law and Newton's version of it",
                 "Check P² = a³ on the eight planets, weigh the Sun from Earth's year, Jupiter from its "

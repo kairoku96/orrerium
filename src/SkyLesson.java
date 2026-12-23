@@ -81,6 +81,220 @@ final class SkyLesson extends LessonKit {
         }
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step whereStep, poleStep;
+    /** The night the slider covers: Sept 21, 2026, 7:30 pm to 5 am in Mississauga. */
+    static final double NIGHT0 = secondsOf(2026, 9, 21, 23, 30), NIGHT_SPAN = 9.5 * 3600, NINE_PM = secondsOf(2026, 9, 22, 1, 0);
+
+    /** Follow Saturn's bearing, with the horizon still in view. */
+    void frameSaturn() {
+        double[] b = host.skyBody("Saturn");
+        view = new double[]{b[1], Math.max(20, b[0] / 2 + 8), 100};
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        whereStep = step("How do you tell a friend where to look?", """
+                This is the real evening sky over the UTM campus on September 21, 2026. The bright "star"
+                in the ring, low in the east, is **Saturn**.
+                """)
+                .was("Altitude and azimuth")
+                .predict("What two things does your friend need to know to find Saturn?", 0,
+                        "How high to look, and which way to face. These two angles are called {k:altitude} and {k:azimuth}.",
+                        () -> { },
+                        "How high it is, and which way to face", "How far away it is, and how bright", "How big it is, and its colour")
+                .tryIt("Slide through the night. How high does Saturn get, and which way are you facing then?")
+                .key("**Altitude** is how high something is above the horizon. **Azimuth** is which way to face, measured from north through east.")
+                .more("""
+                        **Altitude** goes from 0° at the horizon to 90° straight overhead. The point overhead is
+                        called the {k:zenith}.
+
+                        **Azimuth** is a compass direction in degrees: north 0°, east 90°, south 180°, west 270°.
+
+                        Both keep changing through the night as Earth turns. Someone in another city would measure
+                        different numbers at the same moment.
+
+                        On the grid, lines are 15° apart in altitude and 30° apart in azimuth.
+                        """, () -> host.setTime(1500))
+                .maths("""
+                        Halfway from the horizon to overhead is 45°. A fist at arm's length covers about 10°, so
+                        you can count altitude in fists.
+
+                        Saturn is due south, azimuth 180°, when it is highest. From Mississauga that night it
+                        climbs to about **49°**, or five fists.
+                        """)
+                .watch(() -> host.skyEnu("Saturn"))
+                .sky(() -> view)
+                .enter(() -> {
+                    atUtm(); evening();
+                    host.skyLayers(true, false, true, true); host.skyBodyNames(false);
+                    host.goToUTC(2026, 9, 21, 23, 5);                // 7:05 pm, the Sun just up
+                    host.skyDarkAdapt(8 * 60);                       // the eye takes minutes to adapt to the dark
+                    frameSaturn();
+                    glideTo(NINE_PM, 8);
+                    host.setTime(0);
+                })
+                .live(() -> { loop(NIGHT0, NIGHT_SPAN); frameSaturn(); })
+                .locked()
+                .controls(c -> dates(c, "Time of night", () -> NIGHT0, NIGHT_SPAN, 1500, SkyLesson::clock, "Play the night"))
+                .scene((r, hud, t) -> {
+                    double[] sat = host.skyEnu("Saturn"), b = host.skyBody("Saturn");
+                    double az = b[1], alt = b[0];
+                    boolean told = !whereStep.predict.open(), up = alt > 0;
+                    if (up) { r.ring(sat, 14, SUN_C, 2.4f); r.label(sat, "Saturn", SUN_C, 15f, 0, -28); }
+                    if (told && up) {
+                        double[] foot = enu(az, 0);
+                        arc(r, foot, sat, PERI_C, 4f, false);
+                        r.label(lerp(foot, sat, 0.5), String.format("altitude %.0f°", alt), PERI_C, 15f, 74, 0);
+                        int n = 60;
+                        double[][] h = new double[n + 1][];
+                        for (int i = 0; i <= n; i++) h[i] = enu(az * i / n, 0);
+                        r.polyline(h, false, APO_C, 4f, false);
+                        r.label(enu(az - 14, 0), String.format("azimuth %.0f°", az), APO_C, 15f, 0, 26);
+                    }
+                    hud.title("Saturn from Mississauga", ACCENT);
+                    hud.row("time", clock(host.simTime()));
+                    hud.row("altitude", told ? String.format("%.0f°", alt) : "?", PERI_C);
+                    hud.row("azimuth", told ? String.format("%.0f° (%s)", az, compass(az)) : "?", APO_C);
+                });
+
+        poleStep = step("Why does the pole star show your latitude?", """
+                You are facing **north** from Mississauga. The whole sky turns once a day around one still
+                point, the {k:north celestial pole}. Polaris, the pole star, sits almost exactly there.
+                """)
+                .was("The pole star sits at your latitude")
+                .predict("You fly south to Quito, on the equator. What happens to the pole star?", 2,
+                        "It sinks all the way to the horizon. The farther south you go, the lower it gets.",
+                        () -> goPlace(2),
+                        "It climbs overhead", "It stays at the same height", "It sinks to the horizon")
+                .tryIt("Visit each place. Compare its latitude with the height of the pole star.")
+                .key("The height of the pole star above the horizon is the same number as your **latitude**.")
+                .more("""
+                        The sky seems to turn because **Earth** spins. The still point is where Earth's axis
+                        points.
+
+                        At the North Pole it is straight overhead. At the equator it lies on the horizon. Sailors
+                        used it for centuries to find how far north they were.
+
+                        Stars inside the green circle never set. They are called {k:circumpolar}.
+
+                        Each place is shown at 9 pm its own time (the North Pole in December, when it is dark
+                        there).
+                        """, () -> { goPlace(0); host.setTime(1800); })
+                .maths("""
+                        $ altitude of the pole = your latitude
+
+                        Mississauga is at 43.5° N, so the pole is 43.5° up. A star never sets if it is closer to
+                        the pole than your latitude.
+                        """)
+                .watch(() -> host.skyEnuRaDec(0, 90))
+                .sky(() -> view)
+                .enter(() -> { goPlace(0); host.skyLayers(true, false, true, true); host.skyBodyNames(false); host.setTime(0); })
+                .controls(c -> {
+                    c.choices("Where are you?", PLACES, () -> place, this::goPlace);
+                    c.play("Spin the sky", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 1800 : 0));
+                })
+                .scene((r, hud, t) -> {
+                    double[] ncp = host.skyEnuRaDec(0, 90);
+                    double lat = host.skyLat(), alt = altOf(ncp);
+                    if (alt > 0.5) {
+                        arc(r, enu(0, 0), ncp, PERI_C, 4f, false);
+                        r.label(lerp(enu(0, 0), ncp, 0.5), String.format("%.0f° up", alt), PERI_C, 15f, 56, 0);
+                    }
+                    if (lat < 89.5 && lat > 3) {
+                        skyCircle(r, ncp, lat, alpha(GREEN, 200), 2f, true);
+                        r.label(norm(add(scaleV(ncp, Math.cos(Math.toRadians(lat))), scaleV(v(0, 0, 1), Math.sin(Math.toRadians(lat))))),
+                                "stars in this circle never set", GREEN, 13.5f, 0, -16);
+                    }
+                    r.ring(ncp, 13, SUN_C, 2.6f);
+                    r.label(ncp, "pole star", SUN_C, 15f, 0, -28);
+                    hud.title(place == 0 ? "Mississauga" : PLACES[place], ACCENT);
+                    hud.row("your latitude", String.format("%.0f°%s", Math.abs(lat), lat >= 0.5 ? " N" : ""), PERI_C);
+                    hud.row("height of the pole star", String.format("%.0f°", Math.abs(alt)), PERI_C);
+                    hud.row("time there", host.skyLocalTime().replaceAll("^\\S+ +(\\d+:\\d+).*$", "$1"));
+                });
+
+        ast101(s, whereStep, poleStep,
+                step("Check: reading altitude and azimuth", """
+                        You are facing **west**. A bright planet hangs due west, exactly **halfway** between the
+                        horizon and straight overhead.
+                        """)
+                .reviews("How do you tell a friend where to look?")
+                .sky(() -> view)
+                .enter(() -> {
+                    atUtm(); evening(); host.setTime(0);
+                    host.skyLayers(true, false, true, true); host.skyBodyNames(false);
+                    view = new double[]{270, 35, 110};
+                })
+                .quiz("What are the planet's altitude and azimuth?", 0,
+                      "Halfway up to overhead (90°) is 45°. West is 270° around from north: north 0°, east 90°, south 180°, west 270°.",
+                      "Altitude 45°, azimuth 270°", "Altitude 270°, azimuth 45°",
+                      "Altitude 45°, azimuth 90°", "Altitude 90°, azimuth 270°")
+                .why(null,
+                     "Those are swapped. Altitude is never more than 90°, which is straight overhead.",
+                     "Azimuth 90° is due **east**. Keep going around: south is 180°, then west.",
+                     "Altitude 90° is straight overhead. The planet is only halfway up.")
+                .scene((r, hud, t) -> {
+                    double[] w0 = enu(270, 0), z = v(0, 0, 1);
+                    arc(r, w0, z, alpha(INK, 170), 2f, true);
+                    r.label(z, "straight overhead", INK, 14f, 0, -16);
+                    r.dot(z, 4, INK);
+                    r.dot(enu(270, 45), 5, SUN_C);
+                    r.ring(enu(270, 45), 14, SUN_C, 2.4f);
+                    r.label(enu(270, 45), "the planet", SUN_C, 15f, 0, -28);
+                }),
+
+                step("Check: the pole star in Reykjavík", """
+                        In Mississauga, at latitude **43.5° N**, the pole star is 43.5° above the horizon. Now you
+                        fly north to Reykjavík, Iceland, at latitude **64° N**.
+                        """)
+                .reviews("Why does the pole star show your latitude?")
+                .sky(() -> view)
+                .enter(() -> {
+                    setPlace(0); nightAtPlace(); host.setTime(0);
+                    host.skyLayers(true, false, true, true); host.skyBodyNames(false);
+                    view = new double[]{0, 40, 110};
+                })
+                .quiz("How high is the pole star in Reykjavík?", 1,
+                      "The pole star's height equals your latitude, so it is 64° up. Go all the way to the North Pole and it is "
+                    + "straight overhead, at 90°.",
+                      "43.5°, the same as in Mississauga", "About 64°", "About 26°", "Straight overhead, 90°")
+                .why("Its height changes as you travel north or south. That is how sailors found their latitude.",
+                     null,
+                     "26° is how far it is from **overhead** (90° − 64°). The question asks for its height above the horizon.",
+                     "It is overhead only at the North Pole, latitude 90°.")
+                .scene((r, hud, t) -> {
+                    double[] ncp = host.skyEnuRaDec(0, 90);
+                    arc(r, enu(0, 0), ncp, PERI_C, 4f, false);
+                    r.label(lerp(enu(0, 0), ncp, 0.5), "43.5° up", PERI_C, 15f, 62, 0);
+                    r.ring(ncp, 13, SUN_C, 2.6f);
+                    r.label(ncp, "pole star, from Mississauga", SUN_C, 15f, 0, -28);
+                }));
+
+        ast101(s, poleStep.exam("A night at the North Pole", """
+                        Tonight you are in Mississauga, where the pole star is 44° up. Now imagine that you stand at the
+                        **North Pole**, with the pole star straight overhead.
+                        """, null, () -> { goPlace(4); host.setTime(1800); })
+                .quiz("What do the stars do there during the night?", 1,
+                      "The whole sky turns around the pole star. At the North Pole that point is straight overhead, so every star goes around level with the horizon and none of them set.",
+                      "They rise in the east and set in the west", "They circle around you and never set", "They stay still", "They rise and set straight up and down")
+                .why("That is what most stars do here. Which point does the sky turn around, and where is it at the Pole?",
+                     null,
+                     "Earth still spins there, so the sky still seems to turn.",
+                     "That is what you would see from the equator, where the pole star is on the horizon."));
+    }
+
+    void goPlace(int k) {
+        setPlace(k);
+        nightAtPlace();
+        view = new double[]{0, Math.max(25, Math.min(70, host.skyLat() * 0.8 + 8)), 110};
+    }
+    /** The time on a clock in Mississauga (EDT). */
+    static String clock(double t) { return dateText(t - 4 * 3600, "h:mm a"); }
+    static String compass(double az) {
+        return new String[]{"north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"}[(int) Math.round(az / 45) % 8];
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
 
@@ -190,70 +404,6 @@ final class SkyLesson extends LessonKit {
                 }));
 
         // AST101 checks: the course stops before RA, Dec and sidereal time, so these test the two steps it keeps.
-        s.add(step("Check: reading altitude and azimuth", """
-                Same evening on the UTM campus, facing west. A bright planet hangs **due west**,
-                exactly **halfway** up from the horizon to the zenith.
-                """)
-                .reviews("Altitude and azimuth")
-                .only("AST101")
-                .sky(() -> view)
-                .enter(() -> {
-                    atUtm(); evening(); host.setTime(0);
-                    host.skyLayers(true, false, true, true);
-                    view = new double[]{270, 35, 110};
-                })
-                .quiz("What are the planet's altitude and azimuth?", 0,
-                      "Altitude is measured up from the horizon, so halfway to the zenith (90°) is 45°. Azimuth goes "
-                    + "around from north through east: N 0°, E 90°, S 180°, W 270°. So altitude 45°, azimuth 270°.",
-                      "Altitude 45°, azimuth 270°", "Altitude 270°, azimuth 45°",
-                      "Altitude 45°, azimuth 90°", "Altitude 90°, azimuth 270°")
-                .why(null,
-                     "Swapped: altitude runs only from 0° at the horizon to 90° at the zenith, so it can't be 270°.",
-                     "Azimuth 90° is due east, but this planet is due west. Azimuth counts round from north through east.",
-                     "Altitude 90° is the zenith, straight overhead. The planet is only halfway up.")
-                .scene((r, hud, t) -> {
-                    double[] w0 = enu(270, 0), z = v(0, 0, 1);
-                    arc(r, w0, z, alpha(INK, 150), 1.6f, true);
-                    r.label(w0, "W", INK, 13f, 0, 18);
-                    r.label(z, "zenith", INK, 12f, 0, -14);
-                    r.dot(z, 4, INK);
-                    r.ring(enu(270, 45), 11, SUN_C, 2f);
-                    r.label(enu(270, 45), "the planet", SUN_C, 12.5f, 0, -22);
-                    hud.title("Facing west", ACCENT);
-                    placeRows(hud);
-                }));
-
-        s.add(step("Check: the pole star in Reykjavík", """
-                From Mississauga, at latitude **43.5° N**, the north celestial pole (next to Polaris)
-                stands 43.5° above the northern horizon. Now you fly to Reykjavík, Iceland, at
-                latitude **64° N**.
-                """)
-                .reviews("The pole star sits at your latitude")
-                .only("AST101")
-                .sky(() -> view)
-                .enter(() -> {
-                    setPlace(0); nightAtPlace(); host.setTime(0);
-                    host.skyLayers(true, false, true, true);
-                    view = new double[]{0, 40, 110};
-                })
-                .quiz("How high above the northern horizon is the pole in Reykjavík?", 1,
-                      "The altitude of the celestial pole always equals your latitude, so in Reykjavík it is 64° up: "
-                    + "higher than in Mississauga, and more stars are circumpolar. Keep going north and it climbs to "
-                    + "90°, straight overhead at the North Pole.",
-                      "43.5°, the same as in Mississauga", "About 64°", "About 26° (90° − 64°)", "Straight overhead, 90°")
-                .why("The pole's height changes as you travel north or south: that's how sailors found their latitude.",
-                     null,
-                     "90° − 64° is the pole's angle from the zenith, not its height above the horizon.",
-                     "The pole stands straight overhead only at the North Pole, latitude 90°.")
-                .scene((r, hud, t) -> {
-                    double[] ncp = host.skyEnuRaDec(0, 90);
-                    arc(r, enu(0, 0), ncp, PERI_C, 3f, false);
-                    r.ring(ncp, 9, SUN_C, 2.2f);
-                    r.label(ncp, "north celestial pole: 43.5° up in Mississauga", SUN_C, 12.5f, 0, -22);
-                    hud.title("The celestial pole", ACCENT);
-                    placeRows(hud);
-                }));
-
         s.add(step("Right ascension and declination", """
                 Altitude and azimuth change all night and depend on where you stand. Astronomers
                 also need a grid fixed to the **stars**: Earth's latitude and longitude, projected
@@ -479,6 +629,7 @@ final class SkyLesson extends LessonKit {
                     hud.row("altitude now", String.format("%.1f°", sb[0]));
                 }));
 
+        guided(s);
         return new LessonStudio.LessonDef("Beginner", "Reading the Sky",
                 "Altitude, azimuth, RA, Dec and planning an observation",
                 "Stand on the UTM campus on the evening the slides use, find the celestial pole at your "

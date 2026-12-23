@@ -213,6 +213,268 @@ final class AngularLesson extends LessonKit {
                 : new double[]{em[0], em[1], 7.0e6, 62, 20, em[2]};
     }
 
+    // ---- AST101: the guided steps ----
+
+    /** The 2024 eclipse over Niagara Falls: the slider's span (UTC), and the moment of its middle. */
+    static final double NIAGARA0 = secondsOf(2024, 4, 8, 18, 10), NIAGARA_SPAN = 2.25 * 3600, NIAGARA_MID = secondsOf(2024, 4, 8, 19, 19);
+    LessonStudio.Step coverStep, ringStep, discStep;
+
+    void guided(List<LessonStudio.Step> s) {
+        final double KM = 1e6;
+
+        coverStep = step("How can the Moon hide the whole Sun?", """
+                April 8, 2024, Niagara Falls. The Moon slides over the Sun and day turns to night. Yet the
+                Sun is **400 times wider** than the Moon!
+                """)
+                .was("Angular size")
+                .predict("How can the small Moon cover the huge Sun?", 1,
+                        "The Sun is 400 times wider but also about 400 times farther away. So they look the same size: a {k:total solar eclipse}.",
+                        () -> { eclipseHand = false; glideTo(NIAGARA_MID, 6); },
+                        "The Moon swells up near the Sun", "The Moon is much closer to us", "The Sun shrinks for a while")
+                .tryIt("Slide through the eclipse. Then turn on the hand: is the Sun wider than your little finger?")
+                .key("How big something looks depends on its real size **and** its distance. We measure that look as an angle: its **angular size**.")
+                .more("""
+                        The Sun and the Moon both cover about **half a degree** of sky. A full circle is 360°,
+                        and your little finger at arm's length is about 1° wide. So either one hides behind half
+                        a finger.
+
+                        Move something twice as far away and it looks half as big.
+
+                        Never look at the Sun without eclipse glasses. Only the few minutes when it is fully
+                        covered are safe.
+                        """, () -> eclipseHand = true)
+                .maths("""
+                        For an object of width D at distance d,
+
+                        $ angular size ≈ 57.3° × D / d
+
+                        **Sun:** 57.3° × 1,391,400 km / 149,800,000 km = 0.53°
+
+                        **Moon that day:** 57.3° × 3,475 km / 355,000 km = 0.56°
+
+                        The 57.3 only turns the ratio into degrees.
+                        """)
+                .watch(() -> host.skyEnu("Sun"))
+                .sky("Sun", () -> new double[]{0, eclipseHand ? -7 : 0, eclipseHand ? 26 : 2.5})
+                .enter(() -> {
+                    host.skyPlace("Niagara Falls, NY", 43.0962, -79.0377, TORONTO);
+                    host.goToUTC(2024, 4, 8, 18, 45);                 // the Moon has begun to cover the Sun
+                    host.setTime(0);
+                    host.skyNorthUp(false);
+                    host.skyLayers(false, false, false, true); host.skyBodyNames(false);
+                    eclipseHand = false;
+                })
+                .live(() -> loop(NIAGARA0, NIAGARA_SPAN))
+                .controls(c -> {
+                    dates(c, "Move through the eclipse", () -> NIAGARA0, NIAGARA_SPAN, 600, t -> clock(t), "Play the eclipse");
+                    c.toggle("Hold up my hand", () -> eclipseHand, x -> eclipseHand = x);
+                })
+                .scene((r, hud, t) -> {
+                    double[] sun = host.skyBody("Sun"), moon = host.skyBody("Moon");
+                    double[] se = host.skyEnu("Sun"), me = host.skyEnu("Moon");
+                    if (eclipseHand) { hand(r, se, skyUp(false), 0.45); r.label(se, "Sun and Moon: about ½°", SUN_C, 14f, 0, -34); }
+                    else {
+                        r.label(se, "Sun", SUN_C, 15f, -210, -60);
+                        r.label(me, "Moon", INK, 15f, 210, -60);
+                    }
+                    hud.title("Niagara Falls, April 8, 2024", SUN_C);
+                    hud.row("time", clock(host.simTime()));
+                    hud.row("Sun hidden", String.format("%.0f%%", 100 * host.skyEclipsed()));
+                    if (coverStep.predict.open()) return;
+                    hud.row("the Sun looks", String.format("%.2f° wide", sun[5] / 3600), SUN_C);
+                    hud.row("the Moon looks", String.format("%.2f° wide", moon[5] / 3600));
+                });
+
+        ringStep = step("Why do some eclipses leave a ring?", """
+                You are floating behind the Moon, looking at its dark side. The gold circle is how big
+                the **Sun** looks from the ground, brought up to the Moon so you can compare them.
+                """)
+                .was("Same angle, different sizes")
+                .predict("The Moon's distance changes. What if it crosses the Sun while it is far away?", 0,
+                        "Far away, the Moon looks smaller than the Sun and can't cover it. A bright ring is left: an {k:annular eclipse}.",
+                        () -> showEclipse(2),
+                        "A ring of Sun is left around it", "It covers the Sun for longer", "There is no eclipse")
+                .tryIt("Compare the three eclipses. How far away is the Moon in each one?")
+                .key("A near Moon covers the whole Sun: a **total** eclipse. A far Moon looks smaller and leaves a ring: an **annular** eclipse.")
+                .more("""
+                        The Moon's orbit is a slightly stretched circle. Its distance from Earth changes from about
+                        357,000 km at its closest ({k:perigee}) to 407,000 km at its farthest ({k:apogee}).
+
+                        "Annular" comes from the Latin word for ring.
+
+                        The side view shows the same line-up at true scale: how small and far apart things
+                        really are.
+                        """, () -> showEclipse(0))
+                .maths("""
+                        The Moon is 3,475 km wide. Seen from the ground:
+
+                        **Near**, 353,800 km away: 57.3° × 3,475 / 353,800 = 0.56°
+
+                        **Far**, 400,000 km away: 57.3° × 3,475 / 400,000 = 0.50°
+
+                        The Sun looks 0.53° wide. So the near Moon covers it and the far Moon doesn't.
+                        """)
+                .watch(() -> scaleV(pos(host.state("Moon")), 1 / KM))
+                .unit(KM)
+                .cam("Earth", () -> camGoal)
+                .enter(() -> {
+                    host.showOnly(null, "Earth"); host.setOrbits(false, false); host.setTime(0);
+                    coneView = 1; showEclipse(0);
+                })
+                .controls(c -> {
+                    c.choices("Eclipse", ECLIPSE_NAMES, () -> eclipse, this::showEclipse);
+                    c.choices("View", new String[]{"Behind the Moon", "From the side"}, () -> 1 - coneView, k -> { coneView = 1 - k; frameCone(); });
+                })
+                .scene((r, hud, t) -> {
+                    double[] p = shadowPoint(), m = pos(host.state("Moon")), u = norm(m);
+                    double dS = len(p), dM = len(sub(m, p));
+                    double aS = Math.asin(R_SUN / dS), aM = Math.asin(R_MOON / dM);   // angular radii from the ground
+                    double[] side = norm(cross(u, v(0, 0, 1))), up = cross(side, u);
+                    double[] pk = scaleV(p, 1 / KM), mk = scaleV(m, 1 / KM);
+                    double coneR = Math.tan(aS) * dM / KM, reach = dM * 1.12 / KM;
+                    boolean total = aM > aS, above = coneView == 0;
+                    if (above)
+                        for (int i = 0; i < 2; i++) {
+                            double[] dir = norm(add(scaleV(u, -1), scaleV(up, (i == 0 ? 1 : -1) * Math.tan(aS))));
+                            r.seg(pk, add(pk, scaleV(dir, reach)), alpha(SUN_C, 200), 1.4f);
+                        }
+                    double[][] ring = new double[120][];
+                    for (int i = 0; i < 120; i++) {
+                        double th = 2 * Math.PI * i / 120;
+                        ring[i] = add(mk, scaleV(add(scaleV(side, Math.cos(th)), scaleV(up, Math.sin(th))), coneR));
+                    }
+                    if (!above) {                                     // its night side is black on black
+                        double[][] limb = new double[90][];
+                        for (int i = 0; i < 90; i++) {
+                            double th = 2 * Math.PI * i / 90;
+                            limb[i] = add(mk, scaleV(add(scaleV(side, Math.cos(th)), scaleV(up, Math.sin(th))), R_MOON / KM));
+                        }
+                        r.poly(limb, new Color(120, 135, 165, 70), new Color(190, 205, 235, 220), 1.8f);
+                    }
+                    r.polyline(ring, true, SUN_C, above ? 2f : 4f, false);
+                    if (above) {
+                        r.label(mk, "Moon", INK, 14f, 0, -24);
+                        r.label(pk, "Earth", new Color(170, 208, 255), 14f, 0, 24);
+                        r.label(lerp(pk, mk, 0.5), "light from the Sun's edges", SUN_C, 13f, 0, -20);
+                        hud.note("Side view at true size: the Moon really is this small and far away.");
+                    } else {
+                        r.label(add(mk, scaleV(up, coneR)), "how big the Sun looks", SUN_C, 14f, 0, -20);
+                        r.label(add(mk, scaleV(up, -R_MOON / KM)), "the Moon's dark side", INK, 14f, 0, 26);
+                    }
+                    hud.title(total ? "Total eclipse" : "Annular eclipse", total ? SUN_C : ORANGE);
+                    hud.row("the Moon is", fmtKm(Math.round(dM / 1e6) * 1000.0) + " km away");
+                    hud.row("the Moon looks", String.format("%.2f° wide", Math.toDegrees(2 * aM)));
+                    hud.row("the Sun looks", String.format("%.2f° wide", Math.toDegrees(2 * aS)), SUN_C);
+                    hud.inset("What you'd see from the ground", 262, 250, (g, b) -> eclipseInset(g, b, aS, aM));
+                });
+
+        discStep = step("How big does Jupiter look to your eye?", """
+                Jupiter is **11 times wider than Earth**. Here it is at its brightest, over Mississauga at
+                midnight on January 10, 2026.
+                """)
+                .was("A planet's tiny disc")
+                .predict("Looking up with just your eyes, what does Jupiter look like?", 1,
+                        "Jupiter is 630 million km away, so it looks 40 times narrower than the Moon: just a dot. A telescope shows its disc.",
+                        () -> field = 3,
+                        "A small round disc", "A bright point of light", "Too faint to see")
+                .tryIt("Step through the four views. Which is the first to show Jupiter as a disc?")
+                .key("Even a giant planet looks tiny from far away. It takes a telescope to see it as more than a point of light.")
+                .more("""
+                        The dashed circle shows how big the full Moon would look in the same view.
+
+                        The small dots in a line beside Jupiter are its four biggest moons, where they really were
+                        that night. Galileo saw them in 1610 with a small telescope.
+
+                        The planets don't twinkle as much as stars do, because each is a tiny disc and not a
+                        perfect point.
+                        """, () -> field = 2)
+                .maths("""
+                        $ 57.3° × 143,000 km / 633,000,000 km = 0.013°
+
+                        Angles this small are counted in {k:arcseconds} (″): 1° = 60 arcminutes = 3,600
+                        arcseconds. Jupiter is **47″** wide. The full Moon is about 1,870″.
+                        """)
+                .watch(() -> host.skyEnu("Jupiter"))
+                .sky("Jupiter", () -> new double[]{0, 0, FIELDS[field]})
+                .enter(() -> {
+                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
+                    host.goToUTC(2026, 1, 10, 5, 0);
+                    host.setTime(0);
+                    host.skyNorthUp(true);
+                    host.skyLayers(false, false, false, true); host.skyBodyNames(false);
+                    field = 0; showHand = false;
+                })
+                .controls(c -> {
+                    c.choices("Look with", FIELD_NAMES, () -> field, k -> field = k);
+                    c.toggle("Hold up my hand (naked eye)", () -> showHand, x -> { showHand = x; if (x) field = 0; });
+                })
+                .scene((r, hud, t) -> {
+                    double[] j = host.skyBody("Jupiter"), je = host.skyEnu("Jupiter"), up = skyUp(true);
+                    double moonR = 0.259;                                  // the full Moon's angular radius (°)
+                    if (FIELDS[field] < 10) {                              // at 60° it is a speck
+                        LessonKit.skyCircle(r, je, moonR, alpha(INK, 190), 1.6f, true);
+                        if (moonR < 0.45 * FIELDS[field]) r.label(skyAt(je, up, 0, moonR), "the full Moon, this big", INK, 14f, 0, -16);
+                    } else r.ring(je, 14, SUN_C, 2f);
+                    r.label(je, "Jupiter", SUN_C, 14f, 0, field == 3 ? 78 : 30);
+                    if (showHand && FIELDS[field] >= 20) hand(r, je, up, 0.6);   // a hand is a naked-eye ruler
+                    hud.title(FIELD_NAMES[field].replaceAll(" \\(.*", ""), SUN_C);
+                    hud.row("width of this view", FIELD_NAMES[field].replaceAll(".*\\(|\\)", ""));
+                    if (discStep.predict.open()) return;
+                    hud.row("Jupiter looks", String.format("%.3f° wide", j[5] / 3600), SUN_C);
+                    hud.row("the full Moon looks", "0.52° wide");
+                });
+
+        ast101(s, coverStep, ringStep, discStep,
+                step("Check: the Moon's angular size", """
+                        The full Moon over Mississauga, with your hand held out at arm's length. Your little
+                        finger is about 1° wide. Three fingers are about 5°.
+                        """)
+                .reviews("How can the Moon hide the whole Sun?")
+                .sky(() -> view)
+                .enter(() -> {
+                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
+                    host.goToUTC(2026, 10, 26, 4, 0);
+                    host.setTime(0);
+                    host.skyNorthUp(false);
+                    host.skyLayers(false, false, false, true); host.skyBodyNames(false);
+                    double[] b = host.skyBody("Moon");
+                    view = new double[]{b[1], b[0] - 7, 26};
+                })
+                .quiz("About how wide does the Moon look?", 1,
+                      "The Moon covers about half a degree, half the width of your little finger at arm's length. "
+                    + "The Sun looks the same size. (57.3° × 3,475 km / 384,000 km = 0.52°.)",
+                      "About 5°", "About 0.5°", "About 0.05°", "About 30°")
+                .why("5° is three fingers wide. Compare the Moon with one little finger.",
+                     null,
+                     "That is ten times too small. At 0.05° the Moon would look like a dot.",
+                     "30° is a third of the way from the horizon to straight overhead. The Moon is far smaller than your hand.")
+                .scene((r, hud, t) -> {
+                    hand(r, host.skyEnu("Moon"), skyUp(false), 0.6);
+                    r.label(host.skyEnu("Moon"), "Moon", INK, 14f, 0, -26);
+                }));
+
+        ast101(s, ringStep.exam("Eclipses in the far future", """
+                        The Moon is slowly moving away from Earth, by about 4 cm a year. Here it is today, wide
+                        enough to cover the whole Sun.
+                        """, null, () -> showEclipse(2))
+                .quiz("What will people see hundreds of millions of years from now?", 2,
+                      "A more distant Moon looks smaller. One day it will look too small to cover the whole Sun, even when it is at its closest, and every solar eclipse will leave a ring.",
+                      "Longer total eclipses", "No solar eclipses at all", "Solar eclipses that always leave a ring", "The same eclipses as today")
+                .why("To cover the Sun for longer, the Moon would have to look bigger. It is moving away.",
+                     "The Moon will still pass in front of the Sun. Think about how big it will look.",
+                     null,
+                     "The Sun will look about the same size. Will the Moon?"));
+    }
+
+    void showEclipse(int k) {
+        eclipse = k;
+        int[] d = ECLIPSES[k];
+        host.goToUTC(d[0], d[1], d[2], d[3], d[4]);
+        frameCone();
+    }
+    /** The time on a clock at Niagara Falls (EDT). */
+    static String clock(double t) { return dateText(t - 4 * 3600, "h:mm a"); }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
         final double KM = 1e6;          // scene unit for the Earth–Moon step: 1000 km
@@ -263,139 +525,6 @@ final class AngularLesson extends LessonKit {
                 }));
 
         // AST101 doesn't use radians: the same eclipse in degrees, with your hand for scale.
-        s.add(step("Angular size", """
-                April 8, 2024, 3:18 pm, Niagara Falls. The Moon slides exactly over the Sun: a
-                {k:total solar eclipse}. The Sun is 400 times wider than the Moon, but it is also
-                about 400 times farther away, so the two look the same size.
-
-                How big something looks is its {k:angular size}: the angle it covers in the sky,
-                in degrees. It depends on the object's real diameter D and on its distance d:
-
-                $ angular size ≈ 57.3° × D / d
-
-                (57.3 is just the number that turns the ratio D / d into degrees.) Twice as far
-                away looks half as big. The Sun and the Moon both come out at about **half a
-                degree**.
-
-                > The field is 2.5° wide. Tick "Compare with my hand" to zoom out and hold your hand
-                up beside the Sun at arm's length: your little finger is about 1° wide, twice the
-                Sun. Slide the time to replay the eclipse.
-                """)
-                .watch(() -> host.skyEnu("Sun"))
-                .only("AST101")
-                .sky(() -> eclipseHand ? new double[]{view[0], view[1] - 7, 26} : view)
-                .enter(() -> {
-                    host.skyPlace("Niagara Falls, NY", 43.0962, -79.0377, TORONTO);
-                    host.goToUTC(2024, 4, 8, 19, 18);
-                    host.setTime(3);
-                    host.skyNorthUp(false);
-                    host.skyLayers(false, false, false, true);
-                    double[] b = host.skyBody("Sun");
-                    view = new double[]{Math.round(b[1] * 10) / 10.0, Math.round(b[0] * 10) / 10.0, 2.5};
-                    eclipseHand = false;
-                })
-                .controls(c -> {
-                    c.slider("Time speed", 0, 60, () -> host.timeScale(), x -> host.setTime(x < 0.5 ? 0 : x),
-                            x -> x < 0.5 ? "paused" : String.format("%.0f s per second", x));
-                    c.toggle("Compare with my hand (zooms out to 26°)", () -> eclipseHand, x -> eclipseHand = x);
-                })
-                .scene((r, hud, t) -> {
-                    double[] sun = host.skyBody("Sun"), moon = host.skyBody("Moon");
-                    double[] se = host.skyEnu("Sun"), me = host.skyEnu("Moon");
-                    int off = eclipseHand ? 70 : 190;
-                    r.label(se, String.format("Sun  %.2f°", sun[5] / 3600), SUN_C, 12.5f, -off, -off / 3);
-                    r.label(me, String.format("Moon  %.2f°", moon[5] / 3600), INK, 12.5f, off, -off / 3);
-                    if (eclipseHand) hand(r, se, skyUp(false), 0.45);
-                    double dSunKm = sun[6] * AU / 1e3, dMoonKm = moon[6] * AU / 1e3;
-                    hud.title("Angular sizes right now", SUN_C);
-                    hud.row("local time", host.skyLocalTime().replaceAll("\\s+\\(.*\\)$", ""));
-                    hud.row("Sun hidden by the Moon", String.format("%.1f%%", 100 * host.skyEclipsed()));
-                    hud.gap();
-                    hud.row("Sun: D / d", String.format("1,391,400 km / %s km", fmtKm(dSunKm)), SUN_C);
-                    hud.row("Sun: 57.3° × D / d", String.format("%.3f°  (%.1f′)", 57.296 * 1.3914e6 / dSunKm, sun[5] / 60), SUN_C);
-                    hud.row("Moon: D / d", String.format("3,475 km / %s km", fmtKm(dMoonKm)));
-                    hud.row("Moon: 57.3° × D / d", String.format("%.3f°  (%.1f′)", 57.296 * 3474.8 / dMoonKm, moon[5] / 60));
-                    hud.gap();
-                    hud.row("1° = 60′ (arcminutes)", "your little finger ≈ 1°", DIM);
-                    hud.formula("angular size ≈ 57.3° × D / d");
-                }));
-
-        s.add(step("Same angle, different sizes", """
-                The same line-up in space, at true scale. The gold lines are the {k:cone of
-                sunlight}: every direction from the middle of the Moon's shadow on the ground that
-                lands on the Sun. The cone's angle is the Sun's half degree, so it widens with
-                distance: at the Moon it is about as wide as the Moon.
-
-                The Moon's orbit is a stretched circle, so its distance changes, from 357,000 km at
-                its closest (perigee) to 407,000 km at its farthest (apogee).
-
-                **Near**: the Moon is wider than the cone and hides the whole Sun: a
-                {k:total eclipse}.
-
-                **Far**: the Moon is narrower than the cone and a ring of Sun shows around it: an
-                {k:annular eclipse}.
-
-                > Pick an eclipse. Switch to "Down the line" to look along the cone from the
-                ground. The inset is what you'd see there.
-                """)
-                .watch(() -> scaleV(pos(host.state("Moon")), 1 / KM))
-                .only("AST101")
-                .unit(KM)
-                .cam("Earth", () -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Earth"); host.setOrbits(false, true); host.setTime(0);
-                    int[] d = ECLIPSES[eclipse];
-                    host.goToUTC(d[0], d[1], d[2], d[3], d[4]);
-                    frameCone();
-                })
-                .controls(c -> {
-                    c.choices("Eclipse", ECLIPSE_NAMES, () -> eclipse, k -> {
-                        eclipse = k;
-                        int[] d = ECLIPSES[k];
-                        host.goToUTC(d[0], d[1], d[2], d[3], d[4]);
-                        frameCone();
-                    });
-                    c.choices("View", new String[]{"Side view", "Down the line"}, () -> coneView, k -> { coneView = k; frameCone(); });
-                })
-                .scene((r, hud, t) -> {
-                    double[] p = shadowPoint(), m = pos(host.state("Moon")), u = norm(m);
-                    double dS = len(p), dM = len(sub(m, p));
-                    double aS = Math.asin(R_SUN / dS), aM = Math.asin(R_MOON / dM);   // angular radii from the ground
-                    double[] side = norm(cross(u, v(0, 0, 1))), up = cross(side, u);
-                    double[] pk = scaleV(p, 1 / KM), mk = scaleV(m, 1 / KM);
-                    double reach = dM * 1.12 / KM, coneR = Math.tan(aS) * dM / KM;
-                    // The cone: a few lines along it from the ground, and its cross-section at the Moon.
-                    for (int i = 0; i < 8; i++) {
-                        double th = 2 * Math.PI * i / 8;
-                        double[] dir = norm(add(scaleV(u, -1), scaleV(add(scaleV(side, Math.cos(th)), scaleV(up, Math.sin(th))), Math.tan(aS))));
-                        r.seg(pk, add(pk, scaleV(dir, reach)), alpha(SUN_C, i % 4 == 0 ? 220 : 90), i % 4 == 0 ? 1.6f : 1f);
-                    }
-                    double[][] ring = new double[120][];
-                    for (int i = 0; i < 120; i++) {
-                        double th = 2 * Math.PI * i / 120;
-                        ring[i] = add(mk, scaleV(add(scaleV(side, Math.cos(th)), scaleV(up, Math.sin(th))), coneR));
-                    }
-                    r.polyline(ring, true, SUN_C, 2f, false);
-                    r.dot(pk, 4, ACCENT);
-                    r.label(pk, "middle of the shadow", ACCENT, 12f, 0, 18);
-                    boolean total = aM > aS;
-                    double coneKm = 2 * Math.tan(aS) * dM / 1e3, moonKm = 2 * R_MOON / 1e3;
-                    if (coneView == 1) {
-                        r.label(add(mk, scaleV(up, coneR)), String.format("cone: %,.0f km wide here", coneKm), SUN_C, 12.5f, 0, -14);
-                        r.label(add(mk, scaleV(up, -R_MOON / KM)), "Moon: 3,475 km", INK, 12.5f, 0, 22);
-                    } else {
-                        r.label(mk, String.format("Moon, %,.0f km up", dM / 1e3), INK, 12.5f, 0, -18);
-                    }
-                    hud.title(total ? "Total: the Moon covers the cone" : "Annular: the Moon is too small", total ? SUN_C : ORANGE);
-                    hud.row("Moon's distance (from the ground)", fmtKm(dM / 1e3) + " km");
-                    hud.row("Moon: 57.3° × 3,475 km / d", String.format("%.3f°", 57.296 * moonKm * 1e3 / dM));
-                    hud.row("Sun: 57.3° × 1,391,400 km / d", String.format("%.3f°", 57.296 * 2 * R_SUN / dS), SUN_C);
-                    hud.row("Moon's width / cone's width", String.format("%,.0f km / %,.0f km = %.3f", moonKm, coneKm, moonKm / coneKm),
-                            total ? SUN_C : ORANGE);
-                    hud.formula("angular size ≈ 57.3° × D / d");
-                    hud.inset("From the shadow's middle (1.2°)", 220, 220, (g, b) -> eclipseInset(g, b, aS, aM));
-                }));
-
         s.add(step("A radian is huge; sky angles are tiny", """
                 The white lines run from the centre of the Earth to the two edges of the Moon. They
                 enclose the Moon's angular diameter: 3,475 km across at its average distance of 384,400 km gives
@@ -523,60 +652,6 @@ final class AngularLesson extends LessonKit {
                     hud.formula("θ (arcsec) = 206,265 × D / d");
                 }));
 
-        s.add(step("A planet's tiny disc", """
-                Jupiter at opposition, January 10, 2026, seen from Mississauga at midnight. Jupiter
-                is 143,000 km across, eleven times wider than Earth, but it is 630 million km away,
-                so its angular size is
-
-                $ 57.3° × 143,000 km / 630,000,000 km ≈ 0.013°
-
-                That is 47 {k:arcseconds} (1° = 60 arcminutes = 3,600 arcseconds), about 1/40 of the
-                Moon's width. To your eye Jupiter is a point of light. It takes a telescope to see
-                its disc.
-
-                > Step through the fields of view, from your naked eye (with your hand at arm's length
-                for scale) to a big telescope. The dashed
-                circle is how big the full Moon would look. The four dots in a line are Jupiter's
-                Galilean moons, at their real places that night.
-                """)
-                .watch(() -> host.skyEnu("Jupiter"))
-                .only("AST101")
-                .sky("Jupiter", () -> new double[]{0, 0, FIELDS[field]})
-                .enter(() -> {
-                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
-                    host.goToUTC(2026, 1, 10, 5, 0);
-                    host.setTime(60);
-                    host.skyNorthUp(true);
-                    host.skyLayers(false, false, false, true);
-                    field = 0;
-                })
-                .controls(c -> {
-                    c.choices("Field of view", FIELD_NAMES, () -> field, k -> field = k);
-                    c.toggle("Show my hand at arm's length", () -> showHand, x -> showHand = x);
-                    c.slider("Time speed", 0, 30, () -> host.timeScale() / 60, x -> host.setTime(x < 0.3 ? 0 : x * 60),
-                            x -> x < 0.3 ? "paused" : String.format("%.0f min per second", x));
-                })
-                .scene((r, hud, t) -> {
-                    double[] j = host.skyBody("Jupiter"), je = host.skyEnu("Jupiter"), up = skyUp(true);
-                    double dKm = j[6] * AU / 1e3, deg = 57.296 * 142984 / dKm;
-                    double moonR = 0.259;                                  // the full Moon's angular radius (°)
-                    if (FIELDS[field] < 10) {                              // at 60° it is a speck
-                        LessonKit.skyCircle(r, je, moonR, alpha(INK, 170), 1.3f, true);
-                        if (moonR < 0.45 * FIELDS[field])
-                            r.label(skyAt(je, up, 0, moonR), "the full Moon, this big", alpha(INK, 210), 11.5f, 0, -12);
-                    }
-                    if (showHand && FIELDS[field] >= 20) hand(r, je, up, 0.6);   // a hand is a naked-eye ruler
-                    hud.title("Jupiter tonight", SUN_C);
-                    hud.row("distance d", String.format("%s km", fmtKm(dKm)));
-                    hud.row("diameter D", "142,984 km");
-                    hud.row("57.3° × D / d", String.format("%.4f°  =  %.0f″", deg, deg * 3600), SUN_C);
-                    hud.row("the full Moon, for comparison", "0.52°  =  1,870″");
-                    hud.row("field of view", FIELD_NAMES[field]);
-                    hud.row("Jupiter's width / the field", String.format("1 / %,.0f", FIELDS[field] / deg), DIM);
-                    if (FIELDS[field] < 0.52) hud.row("the full Moon would span", String.format("%.0f× this field", 0.52 / FIELDS[field]), DIM);
-                    hud.formula("angular size ≈ 57.3° × D / d");
-                }));
-
         s.add(step("Check: the Moon's angular size", """
                 From the slides: the Moon has diameter **3.5 × 10³ km** and distance
                 **3.8 × 10⁵ km**.
@@ -597,32 +672,6 @@ final class AngularLesson extends LessonKit {
                      null,
                      "Too small: check the powers of ten in 3.5 × 10³ / 3.8 × 10⁵, and that you turned radians into degrees with × 57.3.",
                      "30° is a third of the way from the horizon to the zenith. Check that you turned radians into degrees only once.")
-                .scene((r, hud, t) -> {
-                    double[] m = scaleV(pos(host.state("Moon")), 1 / KM);
-                    r.ring(m, 4, alpha(INK, 160), 1.4f);
-                }));
-
-        s.add(step("Check: the Moon's angular size", """
-                From the slides: the Moon has diameter **3.5 × 10³ km** and distance
-                **3.8 × 10⁵ km**.
-                """)
-                .reviews("Angular size")
-                .only("AST101")
-                .unit(KM)
-                .cam("Earth", () -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Earth"); host.setOrbits(false, true); host.setTime(0);
-                    moonView = 1; frameMoon();
-                })
-                .quiz("What is the Moon's angular diameter?", 1,
-                      "Angular size ≈ 57.3° × D / d = 57.3° × 3.5 × 10³ / 3.8 × 10⁵ = 0.53°: about half a degree, "
-                    + "half your little finger at arm's length. The Sun comes out the same: "
-                    + "57.3° × 1.4 × 10⁶ km / 1.5 × 10⁸ km = 0.53°.",
-                      "About 5°", "About 0.5°", "About 0.05°", "About 30°")
-                .why("5° is about three fingers' width at arm's length, far more than the Moon covers. Redo 57.3° × D / d with the Moon's numbers.",
-                     null,
-                     "Too small: check the powers of ten in 3.5 × 10³ / 3.8 × 10⁵ before you multiply by 57.3°.",
-                     "30° is a third of the way from the horizon to the zenith: a Moon that big would fill a huge piece of sky. Multiply by 57.3° only once.")
                 .scene((r, hud, t) -> {
                     double[] m = scaleV(pos(host.state("Moon")), 1 / KM);
                     r.ring(m, 4, alpha(INK, 160), 1.4f);
@@ -655,6 +704,7 @@ final class AngularLesson extends LessonKit {
                     hud.inset("The Sun from Earth (2° field)", 220, 220, (g, b) -> sunInset(g, b, angR(R_SUN, len(p) * AU)));
                 }));
 
+        guided(s);
         return new LessonStudio.LessonDef("Beginner", "How Big Does It Look?",
                 "Angular size, the small-angle approximation and solid angle",
                 "Watch the Moon exactly cover the Sun over Niagara Falls, measure the thin wedge of a "

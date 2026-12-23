@@ -455,6 +455,9 @@ final class AppWindow {
                     if (v && panel.gpuKnownUnavailable()) v = false;
                     panel.gpuSpheres = v;
                 }));
+        JMenuItem rateItem = viewMenu.add(toggle(toggles, panel, "view.displayRate", "Match the display's refresh rate", 0,
+                () -> panel.matchDisplayRate, v -> { panel.matchDisplayRate = v; panel.updateFramePeriod(); }));
+        rateItem.setToolTipText("Smoother motion on a fast display; off holds the view to 60 frames a second, which saves battery");
         viewMenu.addSeparator();
         viewMenu.add(toggle(toggles, panel, null, "Show only selected planet", KeyEvent.VK_B,
                 () -> panel.showOnlySelected, v -> panel.showOnlySelected = v));
@@ -657,7 +660,7 @@ final class AppWindow {
         educationMenu.add(presentItem);
         // The course bundle the picker opens on: -Dsss.course, else the one used last.
         if (System.getProperty("sss.course") == null)
-            panel.lessonStudio.setCourse(LessonStudio.courseIndex(settings.get("lessons.course", "AST221")));
+            panel.lessonStudio.setCourse(LessonStudio.courseIndex(settings.get("lessons.course", "AST101")));
         for (int ci = 0; ci < LessonStudio.COURSES.size(); ci++) {
             final int courseIndex = ci;
             LessonStudio.Course course = LessonStudio.COURSES.get(ci);

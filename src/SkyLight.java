@@ -3,6 +3,7 @@ import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.BufferedInputStream;
+import java.util.Arrays;
 import java.util.stream.IntStream;
 import java.util.zip.GZIPInputStream;
 import javax.imageio.ImageIO;
@@ -394,7 +395,14 @@ final class SkyLight {
         double f = v.f(), f2 = f * f;
         double margin = 2 + HALO_R0 * 40;
         double tanX = (Math.max(v.cx(), w - v.cx()) + margin) / f, tanY = (Math.max(v.cy(), h - v.cy()) + margin) / f;
-        for (int i = 0; i < n; i++) {
+        // In two parallel passes with the very sums one thread would do: find the stars in view in
+        // slices of the catalogue, then draw bands of rows, each adding its stars in catalogue order.
+        int parts = Math.max(1, Math.min(64, n / 4096));
+        double[][] seen = new double[parts][];
+        IntStream.range(0, parts).parallel().forEach(part -> {
+        int from = (int) ((long) n * part / parts), to = (int) ((long) n * (part + 1) / parts), found = 0;
+        double[] s = new double[6 * 256];
+        for (int i = from; i < to; i++) {
             double cz = m[6] * x[i] + m[7] * y[i] + m[8] * z[i];
             if (cz > -1e-3) continue;
             double cx = m[0] * x[i] + m[1] * y[i] + m[2] * z[i];
@@ -406,8 +414,23 @@ final class SkyLight {
             double k = scale / area;
             double er = r[i] * k, eg = g[i] * k, eb = b[i] * k;
             if (Math.max(er, Math.max(eg, eb)) < MIN_ENERGY) continue;
-            splat(buf, w, h, v.cx() + f * cx / -cz, v.cy() + f * cy / -cz, er, eg, eb);
+            if (found + 6 > s.length) s = Arrays.copyOf(s, 2 * s.length);
+            double sy = v.cy() + f * cy / -cz;
+            s[found] = v.cx() + f * cx / -cz; s[found + 1] = sy;
+            s[found + 2] = er; s[found + 3] = eg; s[found + 4] = eb;
+            s[found + 5] = Math.max(5, haloReach(Math.max(er, Math.max(eg, eb)), 0) + 1);
+            found += 6;
         }
+        seen[part] = Arrays.copyOf(s, found);
+        });
+        int bands = Math.max(1, Math.min(48, h / 16));
+        IntStream.range(0, bands).parallel().forEach(band -> {
+            int y0 = h * band / bands, y1 = h * (band + 1) / bands;
+            for (double[] s : seen)
+                for (int o = 0; o < s.length; o += 6)
+                    if (s[o + 1] + s[o + 5] >= y0 && s[o + 1] - s[o + 5] < y1)
+                        splat(buf, w, y0, y1, s[o], s[o + 1], s[o + 2], s[o + 3], s[o + 4]);
+        });
     }
 
     /**
@@ -415,6 +438,11 @@ final class SkyLight {
      * Gaussian core integrated over each pixel, plus the halo out to where it stops showing.
      */
     static void splat(float[] buf, int w, int h, double sx, double sy, double er, double eg, double eb) {
+        splat(buf, w, 0, h, sx, sy, er, eg, eb);
+    }
+
+    /** {@link #splat} within rows [top, bottom) of the picture only. */
+    private static void splat(float[] buf, int w, int top, int bottom, double sx, double sy, double er, double eg, double eb) {
         double core = 1 - HALO;
         int ix = (int) Math.floor(sx), iy = (int) Math.floor(sy);
         double[] wx = new double[7], wy = new double[7];
@@ -425,7 +453,7 @@ final class SkyLight {
         }
         for (int j = 0; j < 7; j++) {
             int py = iy - 3 + j;
-            if (py < 0 || py >= h || wy[j] < 1e-7) continue;
+            if (py < top || py >= bottom || wy[j] < 1e-7) continue;
             for (int i = 0; i < 7; i++) {
                 int px = ix - 3 + i;
                 if (px < 0 || px >= w) continue;
@@ -445,8 +473,9 @@ final class SkyLight {
         double hr = er * HALO * 0.5 / (Math.PI * HALO_R0 * HALO_R0), hg = eg * HALO * 0.5 / (Math.PI * HALO_R0 * HALO_R0),
                hb = eb * HALO * 0.5 / (Math.PI * HALO_R0 * HALO_R0);
         double inv = 1 / (HALO_R0 * HALO_R0);
-        int y0 = Math.max(0, iy - rad), y1 = Math.min(h - 1, iy + rad), x0 = Math.max(0, ix - rad), x1 = Math.min(w - 1, ix + rad);
-        for (int py = y0; py <= y1; py++) {
+        int y0 = Math.max(top, iy - rad), y1 = Math.min(bottom - 1, iy + rad), x0 = Math.max(0, ix - rad), x1 = Math.min(w - 1, ix + rad);
+        IntStream rows = IntStream.rangeClosed(y0, y1);
+        (rad > 128 ? rows.parallel() : rows).forEach(py -> {          // (the Sun's; a star's is small)
             double dy = py + 0.5 - sy;
             for (int px = x0; px <= x1; px++) {
                 double dx = px + 0.5 - sx, q = 1 + (dx * dx + dy * dy) * inv;
@@ -455,7 +484,7 @@ final class SkyLight {
                 int o = (py * w + px) * 3;
                 buf[o] += (float) (hr * wgt); buf[o + 1] += (float) (hg * wgt); buf[o + 2] += (float) (hb * wgt);
             }
-        }
+        });
     }
 
     /** Halo light below which it can't change a display code near black. */
@@ -522,9 +551,7 @@ final class SkyLight {
         IntStream.range(0, h).parallel().forEach(y -> {
             for (int x = 0; x < w; x++) {
                 int o = (y * w + x) * 3;
-                int hsh = (x * 0x27d4eb2d) ^ (y * 0x165667b1);          // per-pixel hash for the noise
-                hsh = (hsh ^ (hsh >>> 15)) * 0x2c1b3c6d;
-                hsh ^= hsh >>> 12;
+                int hsh = noise(x, y);
                 out[y * w + x] = code(buf[o], hsh) << 16 | code(buf[o + 1], hsh >>> 10) << 8 | code(buf[o + 2], hsh >>> 20);
             }
         });
@@ -539,7 +566,14 @@ final class SkyLight {
     }
 
     /** Display code of linear {@code x}, with noise from the low 10 bits of {@code bits}. */
-    private static int code(float x, int bits) {
+    /** Noise bits for pixel (x, y), the same every frame: 10 for each of three channels (see {@link #code}). */
+    static int noise(int x, int y) {
+        int hsh = (x * 0x27d4eb2d) ^ (y * 0x165667b1);
+        hsh = (hsh ^ (hsh >>> 15)) * 0x2c1b3c6d;
+        return hsh ^ (hsh >>> 12);
+    }
+
+    static int code(float x, int bits) {
         if (x <= 0) return 0;
         double c = x < 1 ? ENC[(int) (x * (ENC_N - 1) + 0.5f)] : 255 * LinearLight.toSrgb(LinearLight.tone(x));
         int k = (int) (c + (bits & 1023) / 1024.0);                      // round with noise

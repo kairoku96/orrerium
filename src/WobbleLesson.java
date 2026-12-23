@@ -143,6 +143,313 @@ final class WobbleLesson extends LessonKit {
         p.label(g, 0.25, gamma - kB, "star B", ORANGE, -10, 14);
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step loopStep, shiftStep, dimStep;
+    boolean fromAbove;
+
+    /** The Sun's path about the balance point, and the point itself, around the Sun as it is now (solar radii). */
+    void sunLoop(LessonStudio.R3 r, boolean cross) {
+        double[] now = pos(host.sunBaryAt(host.simTime()));
+        double[][] pts = new double[sunPath.length][];
+        for (int i = 0; i < pts.length; i++) pts[i] = scaleV(sub(sunPath[i], now), 1 / R_SUN);
+        r.polyline(pts, false, alpha(SUN_C, 190), 2.2f, false);
+        if (!cross) return;
+        double[] b = scaleV(now, -1 / R_SUN);
+        r.dot(b, 9, new Color(20, 24, 40), -4);              // seen through the Sun: it is often inside
+        r.dot(b, 6, Color.WHITE, -4.1);
+        r.labelBelow(b, 0, "balance point", Color.WHITE, 14f);
+    }
+
+    double[] watcher() { return fromAbove ? v(0, 0, 1) : v(1, 0, 0); }
+
+    /** Lines the transit up with a distant observer and rewinds to just before it. */
+    void transit(int body) {
+        transitBody = body;
+        setupTransit();
+        jumpTo(tMid + 0.8 * lcT[0] * 3600);
+        host.setTime(0);
+    }
+    void runTransit(boolean on) { host.setTime(on ? (transitBody == 0 ? 4 : 1.7) * 3600 : 0); }
+
+    /** The view of an observer very far away along {@code tn}: the real Sun, filling the picture. */
+    double[] distantView() {
+        return new double[]{0, 0, 1.9 * R_SUN, Math.toDegrees(Math.acos(clamp(tn[2], -1, 1))), Math.toDegrees(Math.atan2(tn[0], tn[1])), 0};
+    }
+    void silhouette(LessonStudio.R3 r) {
+        double[] p = pos(host.state(tBody()));
+        if (dot(p, tn) <= 0) return;
+        double[] q = add(scaleV(sub(p, scaleV(tn, dot(p, tn))), 1 / R_SUN), scaleV(tn, 1.05));
+        Color dark = new Color(20, 24, 36);                  // just visible against the sky before it crosses
+        r.sphere(q, tRadius() / R_SUN, 16, 32, (nx, ny, nz, mu) -> dark);
+        r.ring(q, transitBody == 0 ? 62 : 14, alpha(ACCENT, 200), 1.6f);
+        r.label(q, tBody(), ACCENT, 14f, 0, transitBody == 0 ? 78 : 30);
+    }
+
+    /** The star's brightness so far, drawn as the planet crosses. */
+    void brightnessInset(Graphics2D g, Rectangle b) {
+        double dep = sq(tRadius() / R_SUN), hrs = (host.simTime() - tMid) / 3600;
+        Plot p = new Plot(b, lcT[0], -lcT[0], false, 1 - 1.35 * dep, 1 + 0.35 * dep, false);
+        p.axes(g, "time", null, new double[0], new String[0],
+                new double[]{1, 1 - dep}, new String[]{"100%", String.format(dep > 1e-3 ? "%.0f%%" : "%.2f%%", 100 * (1 - dep))});
+        int n = 0;
+        while (n < lcT.length && lcT[n] <= hrs) n++;
+        if (n < 2) return;
+        p.curve(g, java.util.Arrays.copyOf(lcT, n), java.util.Arrays.copyOf(lcF, n), SUN_C, 3f);
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        Runnable sun = () -> {
+            host.showOnly(null); host.setOrbits(false, false); host.setTime(0);
+            host.setBarycentric(true);
+            sampleSun();
+        };
+        loopStep = step("Does the Sun stay still?", """
+                The Sun's gravity pulls on Jupiter. **Jupiter pulls back just as hard.** The orange arrow points toward
+                Jupiter, far outside this picture.
+                """)
+                .was("The Sun orbits too")
+                .predict("The Sun is 1,000 times heavier than Jupiter. What does it do?", 1,
+                        "It moves in a small loop. Jupiter and the Sun both circle a shared balance point, the {k:centre of mass}.",
+                        () -> host.setTime(YEAR),
+                        "It stays perfectly still", "It moves in a small loop", "It circles Jupiter")
+                .tryIt("Play a few decades. Compare the size of the Sun's loop with the size of the Sun.")
+                .key("Planets tug on their stars. The heavy star moves only a little, but it **wobbles** around the balance point.")
+                .more("""
+                        This is the Sun's real path, worked out from the pull of every planet. Jupiter does most of the
+                        work, with a loop every 12 years. Saturn makes the loops uneven.
+
+                        The balance point is sometimes inside the Sun and sometimes just outside it.
+
+                        A hammer thrower does the same thing. To swing a heavy ball around, they have to lean back and
+                        turn in a small circle themselves.
+                        """)
+                .maths("""
+                        $ Sun's mass × Sun's distance = Jupiter's mass × Jupiter's distance
+
+                        Jupiter is 778 million km out and 1,047 times lighter than the Sun:
+
+                        778 million / 1,047 = **743,000 km**. The Sun's radius is 696,000 km.
+                        """)
+                .unit(R_SUN)
+                .cam(() -> new double[]{0, 0, 3.2 * R_SUN, 14, 0})
+                .enter(sun)
+                .controls(c -> c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? YEAR : 0)))
+                .scene((r, hud, t) -> {
+                    host.setBarycentric(true);
+                    if (Math.abs(host.simTime() - t0) > 14 * YEAR) sampleSun();
+                    boolean told = !loopStep.predict.open();
+                    if (told) sunLoop(r, true);
+                    double[] j = norm(pos(host.state("Jupiter")));
+                    r.arrow(scaleV(j, 1.12), scaleV(j, 2), ORANGE, 3.4f);
+                    r.label(scaleV(j, 2.28), "to Jupiter", ORANGE, 14f, 0, 0);
+                    hud.title("The Sun", SUN_C);
+                    hud.row("date", month(host.simTime()));
+                    double[] b = host.sunBaryAt(host.simTime());
+                    if (told) hud.row("from the balance point", String.format("%,.0f km", Math.round(len(pos(b)) / 1e6) * 1000.0), SUN_C);
+                    if (told) hud.row("speed of its wobble", String.format("%.0f km/h", len(vel(b)) * 3.6));
+                });
+
+        shiftStep = step("How can we find a planet we can't see?", """
+                Imagine watching our Sun from another star. Jupiter is far too faint to see. But the Sun
+                wobbles, so it moves **toward** you and then **away** again.
+                """)
+                .was("Radial velocity: the Doppler wobble")
+                .predict("When a star moves toward you, what happens to its light?", 0,
+                        "Its waves are squeezed closer together, so its light shifts toward blue. Moving away stretches them toward red.",
+                        () -> host.setTime(YEAR),
+                        "It shifts a little toward blue", "It shifts a little toward red", "It doesn't change")
+                .tryIt("Watch the lines slide. Then look from above, so the Sun never moves toward you. What changes?")
+                .key("A star whose light shifts to **blue, then red, over and over**, is being tugged by a planet we can't see.")
+                .more("""
+                        This is the {k:Doppler effect}. You hear it when an ambulance passes: the siren sounds higher as it
+                        comes toward you and lower as it goes away.
+
+                        Jupiter makes the Sun move at about 45 km/h, as fast as a racing cyclist. Astronomers can measure
+                        that from many light years away!
+
+                        The first planet found around a Sun-like star, **51 Pegasi b**, was found this way in 1995. It won a
+                        Nobel Prize in 2019.
+                        """)
+                .maths("""
+                        $ shift / wavelength = star's speed / speed of light
+
+                        For the Sun, 12.5 m/s / 300,000,000 m/s = 0.00000004. A red line at 656 nm moves by only
+                        0.00003 nm.
+                        """)
+                .unit(R_SUN)
+                .cam(() -> fromAbove ? new double[]{0, 0, 3.4 * R_SUN, 68, 0, 1.3 * R_SUN} : new double[]{1.6 * R_SUN, 0, 3.4 * R_SUN, 40, 0})
+                .enter(() -> { sun.run(); fromAbove = false; })
+                .controls(c -> {
+                    c.choices("Watch the Sun from", new String[]{"The side", "Above"}, () -> fromAbove ? 1 : 0, k -> fromAbove = k == 1);
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? YEAR : 0));
+                })
+                .scene((r, hud, t) -> {
+                    host.setBarycentric(true);
+                    if (Math.abs(host.simTime() - t0) > 14 * YEAR) sampleSun();
+                    boolean told = !shiftStep.predict.open();
+                    double[] vv = vel(host.sunBaryAt(host.simTime())), n = watcher();
+                    double away = rv(vv, n), k = told ? clamp(away / 13, -1, 1) : 0;
+                    Color tint = k < 0 ? LessonStudio.mix(Color.WHITE, new Color(90, 150, 255), -k) : LessonStudio.mix(Color.WHITE, new Color(255, 90, 70), k);
+                    sunLoop(r, false);
+                    r.arrow(scaleV(norm(vv), 1.05), scaleV(norm(vv), 1.75), GREEN, 3.4f);
+                    r.label(scaleV(norm(vv), 1.95), "motion", GREEN, 14f, 0, -20);
+                    // The light on its way to the observer: closer waves when the Sun approaches (hugely exaggerated).
+                    double[] w = fromAbove ? v(1, 0, 0) : v(0, 0, 1);
+                    int m = 260;
+                    double[][] q = new double[m + 1][];
+                    double wl = 0.34 * (1 + 0.42 * k);
+                    for (int i = 0; i <= m; i++) {
+                        double x = 1.15 + 2.55 * i / m;
+                        q[i] = add(scaleV(n, x), scaleV(w, 0.15 * Math.sin(2 * Math.PI * ((x - 1.15) / wl - 1.4 * t))));
+                    }
+                    r.polyline(q, false, tint, 3f, false);
+                    r.label(scaleV(n, 4.0), "to you", ACCENT, 14f, 0, 0);
+                    hud.title("The Sun, seen from another star", SUN_C);
+                    hud.row("the Sun is moving", Math.abs(away) < 2 ? "neither closer nor away" : away < 0 ? "toward you" : "away from you", told ? tint : INK);
+                    hud.row("speed toward or away", String.format("%.0f km/h", Math.abs(away) * 3.6));
+                    if (told) hud.inset("Lines in the Sun's light", 340, 132, (g, b) -> {
+                        double h = (b.height - 44) / 2.0;
+                        double[] at = new double[4], one = {0.95, 0.95, 0.95, 0.95};
+                        for (int i = 0; i < 4; i++) at[i] = MagnitudeLesson.BALMER[i] + 11 * k;
+                        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+                        g.setColor(SUN_C);
+                        g.drawString("now", b.x + 6, b.y + 12);
+                        spectrum(g, new Rectangle2D.Double(b.x + 6, b.y + 16, b.width - 12, h), at, one);
+                        g.setColor(DIM);
+                        g.drawString("a star standing still", b.x + 6, (float) (b.y + 34 + h));
+                        spectrum(g, new Rectangle2D.Double(b.x + 6, b.y + 38 + h, b.width - 12, h), MagnitudeLesson.BALMER, one);
+                    });
+                    hud.note("The colour shift is hugely exaggerated. The real one is far too small to see by eye.");
+                });
+
+        dimStep = step("What if a planet crosses its star?", """
+                You are looking at our Sun from very far away, exactly along Jupiter's orbit. **Jupiter** is about to
+                pass in front. It is drawn at its true size compared with the Sun.
+                """)
+                .was("Transits and eclipses")
+                .predict("How much of the Sun's light will Jupiter block?", 0,
+                        "Only about **1%**. Jupiter is 10 times narrower than the Sun, so it covers 1/10 × 1/10 = 1/100 of it.",
+                        () -> { transit(transitBody); runTransit(true); },
+                        "About 1%", "About 10%", "About 50%")
+                .tryIt("Now send **Earth** across. How big is its dip? Read the numbers on the chart.")
+                .key("When a planet passes in front of its star, the star dims a little. This is a {k:transit}. **Bigger planets block more light.**")
+                .more("""
+                        Most of the planets we know around other stars were found this way, many of them by the **Kepler**
+                        space telescope. It watched 150,000 stars at once for tiny dips.
+
+                        If the dip comes back at regular times, it is a planet. The time between dips is the planet's year.
+
+                        Most planets never pass in front of their star as seen from here. Their orbits are tilted the
+                        wrong way.
+                        """)
+                .maths("""
+                        $ light blocked = (planet's width / star's width)²
+
+                        **Jupiter:** (1 / 10)² = 1%. **Earth:** (1 / 109)² = 0.008%.
+                        """)
+                .unit(R_SUN)
+                .cam(this::distantView)
+                .enter(() -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); transit(0); })
+                .controls(c -> {
+                    c.choices("Send across", new String[]{"Jupiter", "Earth"}, () -> transitBody, k -> { transit(k); runTransit(true); });
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, this::runTransit);
+                })
+                .scene((r, hud, t) -> {
+                    boolean told = !dimStep.predict.open();
+                    if (host.timeScale() > 0 && !host.gliding() && host.simTime() > tMid - lcT[0] * 3600) { transit(transitBody); runTransit(true); }
+                    silhouette(r);
+                    double depth = transitDepthAt(host.simTime());
+                    hud.title("The Sun from far away", SUN_C);
+                    hud.row("planet", tBody());
+                    hud.row("light blocked", told ? depth == 0 ? "none" : String.format(transitBody == 0 ? "%.1f%%" : "%.3f%%", 100 * depth) : "?", SUN_C);
+                    hud.row("time to cross", transitBody == 0 ? "about 30 hours" : "about 13 hours");
+                    if (told) hud.inset("The Sun's brightness", 380, 200, this::brightnessInset);
+                });
+
+        Color big = new Color(170, 200, 255), small = new Color(255, 190, 120);
+        ast101(s, loopStep, shiftStep, dimStep,
+                step("Check: which star is heavier?", """
+                        Two stars circle their balance point (the cross). **Star A** makes a small circle. **Star B** makes a
+                        circle twice as big.
+                        """)
+                .reviews("Does the Sun stay still?")
+                .unit(AU)
+                .cam(() -> new double[]{BIN_C[0] * AU, BIN_C[1] * AU, 0.6 * AU, 42, 180, BIN_C[2] * AU})
+                .enter(() -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); })
+                .quiz("Which star is heavier?", 0,
+                      "The heavier one moves less, like a heavy child near the middle of a seesaw. Star A's circle is half as big, "
+                    + "so it is twice as heavy.",
+                      "Star A", "Star B", "They weigh the same")
+                .why(null,
+                     "Think of the Sun and Jupiter. Which one makes the small circle?",
+                     "Two equal stars would make circles of the same size.")
+                .scene((r, hud, t) -> {
+                    double a = 2 * Math.PI * t / 9;
+                    for (int k = 0; k < 2; k++) {
+                        double q = k == 0 ? 0.17 : 0.34, sg = k == 0 ? 1 : -1;
+                        Color col = k == 0 ? big : small;
+                        double[][] ring = new double[120][];
+                        for (int i = 0; i < 120; i++) ring[i] = add(BIN_C, v(q * Math.cos(2 * Math.PI * i / 120), q * Math.sin(2 * Math.PI * i / 120), 0));
+                        r.polyline(ring, true, alpha(col, 190), 2f, false);
+                        double[] p = add(BIN_C, v(sg * q * Math.cos(a), sg * q * Math.sin(a), 0));
+                        r.glow(p, 0.09, alpha(col, 110), 0.2);
+                        r.sphere(p, 0.045, 20, 40, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.55 + 0.45 * mu));
+                        r.labelBelow(p, 0.045, k == 0 ? "star A" : "star B", col, 14f);
+                    }
+                    double k = 0.025;
+                    r.line(add(BIN_C, v(-k, 0, 0)), add(BIN_C, v(k, 0, 0)), Color.WHITE, 2.6f);
+                    r.line(add(BIN_C, v(0, -k, 0)), add(BIN_C, v(0, k, 0)), Color.WHITE, 2.6f);
+                }),
+
+                step("Check: a star that blinks", """
+                        A star gets **1% dimmer** for a few hours. It happens again every **3 days**, always the same.
+                        """)
+                .reviews("What if a planet crosses its star?")
+                .unit(R_SUN)
+                .cam(this::distantView)
+                .enter(() -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); transit(0); jumpTo(tMid - 6 * 3600); })
+                .quiz("What is the most likely reason?", 1,
+                      "A planet passes in front of it once every orbit. Its year is only 3 days long, so it must be very close to its star.",
+                      "The star wobbles", "A planet as big as Jupiter crosses it every 3 days", "The star is running out of fuel")
+                .why("A wobble shifts the star's **colours**. It doesn't make regular dips in its brightness.",
+                     null,
+                     "Stars run out of fuel over millions or billions of years, not every 3 days.")
+                .scene((r, hud, t) -> {
+                    double day = (t * 0.6) % 9;
+                    double[] ax = norm(cross(v(0, 0, 1), tn));
+                    double x = 24 * ((day % 3) - 1.5) / 3;
+                    if (Math.abs(x) < 3) {
+                        double[] q = add(scaleV(ax, x), scaleV(tn, 1.05));
+                        r.sphere(q, 0.1, 16, 32, (nx, ny, nz, mu) -> new Color(6, 6, 10));
+                    }
+                    hud.inset("The star's brightness", 380, 170, (g, b) -> {
+                        Plot p = new Plot(b, 0, 9, false, 0.985, 1.004, false);
+                        p.axes(g, "days", null, new double[]{0, 3, 6, 9}, new String[]{"0", "3", "6", "9"}, new double[]{1, 0.99}, new String[]{"100%", "99%"});
+                        int n = 900;
+                        double[] xs = new double[n], ys = new double[n];
+                        for (int i = 0; i < n; i++) {
+                            xs[i] = 9.0 * i / (n - 1);
+                            ys[i] = 1 - overlap(1, 0.1, Math.abs(24 * ((xs[i] % 3) - 1.5) / 3));
+                        }
+                        p.curve(g, xs, ys, SUN_C, 2.4f);
+                        p.vline(g, day, alpha(Color.WHITE, 170));
+                    });
+                }));
+
+        ast101(s, dimStep.exam("Finding another Earth", """
+                        Jupiter is about 10 times narrower than the Sun, and it blocks about 1% of the Sun's light. Earth
+                        is about **100 times** narrower than the Sun.
+                        """, () -> transit(1), () -> { transit(1); runTransit(true); })
+                .quiz("How much of the Sun's light does Earth block?", 3,
+                      "It covers 1/100 of the Sun's width and 1/100 of its height: 1/10,000 of its light, or 0.01%. That is why planets like Earth are so hard to find.",
+                      "About 10%", "About 1%", "About 0.1%", "About 0.01%")
+                .why("That is more than Jupiter blocks, and Earth is much smaller.",
+                     "That is what Jupiter blocks. Earth is 10 times narrower than Jupiter.",
+                     "Remember both directions: Earth is 10 times narrower than Jupiter **and** 10 times less high.",
+                     null));
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
 
@@ -467,6 +774,7 @@ final class WobbleLesson extends LessonKit {
                      "27 is a³ on its own. Kepler's third law divides by the period squared: M = a³ / P².")
                 .scene((r, hud, t) -> binaryScene(r, t, 1, 0.08, true)));
 
+        guided(s);
         return new LessonStudio.LessonDef("Advanced", "The Sun Wobbles Too",
                 "Centre of mass, astrometric and spectroscopic binaries, transits",
                 "Follow the Sun's real orbit about the Solar-System barycentre, measure its Doppler "

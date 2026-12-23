@@ -59,6 +59,8 @@ final class SkyView {
     private double fovDeg = 100;
     private static final double FOV_MIN = 0.02, FOV_MAX = 200;
 
+    /** Names beside the Sun, Moon and planets (a lesson step that labels them itself turns these off). */
+    boolean showBodyNames = true;
     boolean showConstLines = true, showConstNames = true, showStarNames = true, showAltAzGrid = false,
             showEqGrid = false, showEcliptic = true, showGround = true, showAtmosphere = true;
 
@@ -498,10 +500,7 @@ final class SkyView {
         if (cat != null && showConstNames) drawConstellationNames(g2, cat, darkness);
         drawSolarSystem(g2);
         if (showGround) {
-            Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g2.drawImage(ground, 0, 0, W, Hh, null);
-            if (oldI != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
+            if (groundSeen) groundScaled.draw(g2, ground, bgDrawn);
             drawHorizonDecor(g2);
         }
         if (lessonMode) return;
@@ -513,6 +512,7 @@ final class SkyView {
     private BufferedImage bg, ground;
     private float[] bgCells, bgStars;
     private String bgKey = "";
+    private boolean groundSeen;            // whether any ground is in the picture
 
     /**
      * The sky's light per pixel: sunlight and moonlight scattered by the air, and the airglow
@@ -612,11 +612,60 @@ final class SkyView {
             });
             interpolateCells(cells, bw, bh, cw, ch, stars);
             ground.setRGB(0, 0, bw, bh, gpx, 0, bw);
+            bgDrawn++;
+            groundSeen = java.util.Arrays.stream(gpx).anyMatch(p -> p != 0);
         }
-        Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);       // on a HiDPI screen it is scaled up
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g2.drawImage(bg, 0, 0, null);
-        if (oldI != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
+        bgScaled.draw(g2, bg, bgDrawn);                       // on a HiDPI screen it is scaled up
+    }
+
+    private final Scaled bgScaled = new Scaled(), groundScaled = new Scaled();
+    private int bgDrawn;                   // counts the backgrounds made
+
+    /** A W × H layer at the screen's own resolution: scaled once per change, in bands side by side. */
+    private final class Scaled {
+        private BufferedImage img;
+        private int version = -1;
+        private double sx, sy, ox, oy;
+
+        void draw(Graphics2D g2, BufferedImage src, int v) {
+            java.awt.geom.AffineTransform at = g2.getTransform();
+            double ax = at.getScaleX(), ay = at.getScaleY(), tx = at.getTranslateX(), ty = at.getTranslateY();
+            boolean plain = at.getShearX() == 0 && at.getShearY() == 0 && ax > 0 && ay > 0;
+            if (!plain || ax == 1 && ay == 1 && src.getWidth() == W) {
+                Object old = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.drawImage(src, 0, 0, W, Hh, null);
+                if (old != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, old);
+                return;
+            }
+            // The screen pixels it can cover (the window can start part-way into one); those it doesn't stay clear.
+            int x0 = (int) Math.ceil(tx - 0.5), y0 = (int) Math.ceil(ty - 0.5);
+            int dw = Math.max(1, (int) Math.floor(tx + W * ax + 0.5) - x0), dh = Math.max(1, (int) Math.floor(ty + Hh * ay + 0.5) - y0);
+            double fx = tx - x0, fy = ty - y0;
+            if (img == null || img.getWidth() != dw || img.getHeight() != dh || version != v
+                    || sx != ax || sy != ay || ox != fx || oy != fy) {
+                if (img == null || img.getWidth() != dw || img.getHeight() != dh) img = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_ARGB_PRE);
+                version = v; sx = ax; sy = ay; ox = fx; oy = fy;
+                int bands = 16;
+                java.util.stream.IntStream.range(0, bands).parallel().forEach(b -> {
+                    int top = dh * b / bands, end = dh * (b + 1) / bands;
+                    if (end <= top) return;
+                    Graphics2D g = img.createGraphics();
+                    g.clipRect(0, top, dw, end - top);
+                    g.setComposite(java.awt.AlphaComposite.Clear);
+                    g.fillRect(0, top, dw, end - top);
+                    g.setComposite(java.awt.AlphaComposite.SrcOver);
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.translate(fx, fy);
+                    g.scale(ax, ay);
+                    g.drawImage(src, 0, 0, W, Hh, null);
+                    g.dispose();
+                });
+            }
+            g2.setTransform(java.awt.geom.AffineTransform.getTranslateInstance(0, 0));
+            g2.drawImage(img, x0, y0, null);
+            g2.setTransform(at);
+        }
     }
 
     /** The faint stars of the last background, projected: pixel position, kernel half-width, RGB weight. */
@@ -694,12 +743,19 @@ final class SkyView {
             }
             count[c] = w - c * chunk;
         });
-        for (int c = 0; c < chunks; c++)
-            for (int w = c * chunk, end = w + count[c]; w < end; w++) splat(out, pu[w], pv[w], pr[w], pw[3 * w], pw[3 * w + 1], pw[3 * w + 2]);
+        // Bands of rows side by side; within each, the stars in the same order as ever.
+        int bands = 24;
+        java.util.stream.IntStream.range(0, bands).parallel().forEach(b -> {
+            int lo = Hh * b / bands, hi = Hh * (b + 1) / bands - 1;
+            for (int c = 0; c < chunks; c++)
+                for (int w = c * chunk, end = w + count[c]; w < end; w++)
+                    if (pv[w] + pr[w] >= lo && pv[w] - pr[w] <= hi)
+                        splat(out, lo, hi, pu[w], pv[w], pr[w], pw[3 * w], pw[3 * w + 1], pw[3 * w + 2]);
+        });
     }
 
-    /** Add a tent of half-width {@code r} px at pixel-centre coordinates (u, v), its weights summing to one, times (wr, wg, wb). */
-    private void splat(float[] out, double u, double v, double r, double wr, double wg, double wb) {
+    /** Add a tent of half-width {@code r} px at pixel-centre coordinates (u, v), its weights summing to one, times (wr, wg, wb), on rows lo–hi. */
+    private void splat(float[] out, int lo, int hi, double u, double v, double r, double wr, double wg, double wb) {
         int x0 = (int) Math.ceil(u - r), x1 = (int) Math.floor(u + r);
         int y0 = (int) Math.ceil(v - r), y1 = (int) Math.floor(v + r);
         double su = 0, sv = 0;
@@ -707,7 +763,7 @@ final class SkyView {
         for (int j = y0; j <= y1; j++) sv += 1 - Math.abs(j - v) / r;
         if (!(su > 0 && sv > 0)) return;
         double n = 1 / (su * sv);
-        for (int j = Math.max(0, y0), jEnd = Math.min(Hh - 1, y1); j <= jEnd; j++) {
+        for (int j = Math.max(lo, y0), jEnd = Math.min(hi, y1); j <= jEnd; j++) {
             double wy = n * (1 - Math.abs(j - v) / r);
             for (int i = Math.max(0, x0), iEnd = Math.min(W - 1, x1); i <= iEnd; i++) {
                 double w = wy * (1 - Math.abs(i - u) / r);
@@ -773,10 +829,18 @@ final class SkyView {
         g2.setFont(f);
         double labelLimit = Math.min(limitMag - 1.0, 1.6 + 2.5 * Math.log10(Math.max(1, 90 / fovDeg)));
         double faint = limitMag + 1 + deltaMax();
+        // Stars well outside the picture are skipped before their exact apparent place is worked
+        // out: `look` is the view's centre (ecliptic, then equatorial), `inView` the cosine of the
+        // angle to its corner plus room for refraction (½°) and aberration (20″).
+        double[] look = Astro.apply(transpose(H), camF[0], camF[1], camF[2]);
+        double corner = 2 * Math.atan(Math.hypot(W / 2.0 + 10, Hh / 2.0 + 10) / (2 * scale)) + Math.toRadians(1.5);
+        double inView = corner >= Math.PI ? -2 : Math.cos(corner);
         for (int i = 0; i < cat.n; i++) {
             if (cat.vmag[i] > faint) continue;
             if (starFilter != null && !starFilter.test(cat.bv[i])) continue;
-            double[] d = aberrate(cat.directionAt(i, years));
+            double[] d = cat.directionAt(i, years);
+            if (dot(d, look) < inView) continue;
+            d = aberrate(d);
             double[] v = eclToEnuApparent(d);
             if (showGround && v[2] < 0) continue;
             double[] s = project(v);
@@ -800,9 +864,11 @@ final class SkyView {
         // the background's glow. They have no names here, and no proper motion.
         SkyLight sky = SkyLight.get();
         if (sky == null) return;
-        double[] q = new double[3];
+        double[] q = new double[3], lookEq = Astro.eclToEq(look[0], look[1], look[2]);
         for (int i = 0, n = sky.tychoCountTo(faint); i < n; i++) {
-            double vm = sky.tycho(i, q), bv = sky.tychoBV(i);
+            double vm = sky.tycho(i, q);
+            if (dot(q, lookEq) < inView) continue;
+            double bv = sky.tychoBV(i);
             if (starFilter != null && !starFilter.test(bv)) continue;
             double[] v = eclToEnuApparent(aberrate(Astro.eqToEcl(q[0], q[1], q[2])));
             if (showGround && v[2] < 0) continue;
@@ -968,7 +1034,7 @@ final class SkyView {
                 drawPointSource(g2, s[0], s[1], rPx, new double[]{Math.max(sp[0], 1.0), Math.max(0.35, sp[1])}, o.rgb);
                 if (o.kind.equals("Comet")) drawCometHint(g2, o, s, axes);
             }
-            boolean label = o.moonOf < 0 || o.name.equals("Moon") || fovDeg < 3;
+            boolean label = showBodyNames && (o.moonOf < 0 || o.name.equals("Moon") || fovDeg < 3);
             if (label && (m < limitMag || isSun || rPx > 2)) {
                 g2.setFont(lf);
                 boolean sel = o.name.equals(selectedName);
@@ -1728,6 +1794,7 @@ final class SkyView {
         int k = 0;
         latDeg = (Double) s[k++]; lonDeg = (Double) s[k++]; placeName = (String) s[k++]; zone = (java.time.ZoneId) s[k++];
         viewAz = (Double) s[k++]; viewAlt = (Double) s[k++]; fovDeg = (Double) s[k++];
+        showBodyNames = true;
         showConstLines = (Boolean) s[k++]; showConstNames = (Boolean) s[k++]; showStarNames = (Boolean) s[k++];
         showAltAzGrid = (Boolean) s[k++]; showEqGrid = (Boolean) s[k++]; showEcliptic = (Boolean) s[k++];
         showGround = (Boolean) s[k++]; showAtmosphere = (Boolean) s[k++]; selectedName = (String) s[k++];

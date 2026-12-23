@@ -201,9 +201,9 @@ Open **Education → Lessons...** (or pick a lesson directly from the Education 
 The lessons come in **course bundles**: pick **AST101** (*Exploring the Solar System*) or **AST221**
 (*Astrophysics I*) at the top of the lesson list, or from the course submenus of the Education menu. A
 bundle has its own lessons in its own order, and keeps only the steps that match that course's slides.
-AST101 uses ten of the lessons, without the steps that need RA/Dec, magnitudes, solid angle or
-integrals; `docs/LESSON_PLAN_AST101.md` maps it to the AST101 slides and lists the topics still without
-a lesson. The app remembers the last course you picked.
+AST101 has fifteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
+integrals; `docs/LESSON_PLAN_AST101.md` maps them to the AST101 slides and lists the topics still without
+a lesson. The app opens on AST101 the first time and then remembers the last course you picked.
 Lessons run on the live simulation. A lesson panel docks on the right, and each
 step reconfigures the real solar system to demonstrate its idea: it shows only the
 bodies it needs, sets the clock (and sometimes the date), flies the camera there,
@@ -219,6 +219,18 @@ also has an **Ask the tutor about this step** link. The app remembers whether yo
 each check right the first time, on your latest run through its lesson, and the lesson
 list shows the counts. **Esc** or **← Lessons** restores the simulation
 exactly as you left it: visibility, date, time speed and camera.
+
+The AST101 lessons use a simpler, guided layout: each step asks a question, has you predict the
+answer and then plays it, gives you one thing to try, and ends in one key idea, with the longer
+explanation and the maths folded away. Planets are drawn far too big where you couldn't see them
+otherwise, and a caption says so; orbits and distances stay to scale.
+
+AST101 also has tools to study with. Each lesson in the list says what you will be able to do after it, and
+ends in a **Recap**: its key ideas beside pictures of the scenes you saw, how your checks went, and its new
+words. Underlined words in a step open their meaning when you click them, and the **Glossary** lists them all,
+with a search and a link to the step that explains each one. **Practise what I missed** brings back every
+question you got wrong at the first try, and **Exam review** asks ten mixed questions from ten lessons, some of
+them on the checks and some only asked here, then links each one you missed to the step to go over.
 
 The AST221 bundle's twelve lessons follow the first half of a first astrophysics course (UTM's AST221,
 Days 2–8, plus its first Python project and a rehearsal of its Titan final project); `docs/LESSON_PLAN.md` maps each
@@ -255,7 +267,8 @@ files (`*Lesson.java`) are in `LessonKit.java`.
 
 Developer flags: `-Dsss.course=AST101` picks the course bundle (default AST221) for the flags below; `-Dsss.lesson=N` starts lesson N of it at start-up (0 = just open the lesson list);
 `-Dsss.lessonshot=<dir>` renders every step of every lesson to PNGs head-less and exits
-(add `-Dsss.lessonshot.only=3,5` for just those lessons, `-Dsss.lessonshot.solve=true` to fill and run each code cell first, and `-Dsss.lessonshot.wrong=true` to also shoot each check just after a wrong answer);
+(add `-Dsss.lessonshot.only=3,5` for just those lessons, `-Dsss.lessonshot.solve=true` to fill and run each code cell first, `-Dsss.lessonshot.steps=1,2` for just those steps, `-Dsss.lessonshot.wrong=true` to also shoot each check just after a wrong answer, and `-Dsss.lessonshot.predict=true` each prediction after a wrong and a right pick;
+`-Dsss.lessonshot.study=pages`, `exam` or `checks` renders the study pages, the exam questions, or the checks run as practice instead);
 `-Dsss.missionshot=<dir>[,id…]` renders every timeline event of the missions (e.g.
 `out/m,apollo11`) head-less and exits.
 
@@ -1062,6 +1075,8 @@ src/Astro.java                   time scales (ΔT), precession, nutation, sidere
 src/StarCatalog.java             Yale Bright Star Catalogue, constellations, Milky Way map
 src/SkyView.java                 Sky from Earth: the planetarium view
 src/LessonStudio.java            lessons: docked panel, 3-D stage, software 3-D renderer
+src/StudyGuide.java              AST101's goals, glossary and choice of exam questions
+src/StudyPages.java              the recap, glossary and review-result pages
 src/PythonKernel.java            the Python process behind lesson code cells (harness, checks, JSON)
 src/CodeCell.java                one fill-in-the-blank Python cell of a lesson step
 src/GLSphereRenderer.java        GPU renderer for the 3-D view's bodies (high-range buffer, one pass a frame)
