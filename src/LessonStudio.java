@@ -293,7 +293,8 @@ public final class LessonStudio extends JPanel {
     /** Catalogue positions of the lessons in {@link #buildLessons}. */
     static final int SKY = 0, ANGULAR = 1, TELESCOPE = 2, ORBITS = 3, WEIGH = 4, LIGHT = 5, BLACKBODY = 6,
             PROJECT1 = 7, MAGNITUDE = 8, PARALLAX = 9, WOBBLE = 10, TITAN = 11,
-            MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16;
+            MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16,
+            TIDES = 17, RINGS = 18, COMETS = 19;
 
     /** Every lesson with all of its steps; courses pick from these. */
     static List<LessonDef> buildLessons(Host host) {
@@ -314,7 +315,10 @@ public final class LessonStudio extends JPanel {
                 new RetrogradeLesson(host).build(),
                 new ScaleLesson(host).build(),
                 new JupiterMoonsLesson(host).build(),
-                new KirkwoodLesson(host).build());
+                new KirkwoodLesson(host).build(),
+                new TidesLesson(host).build(),
+                new RingsLesson(host).build(),
+                new CometsLesson(host).build());
     }
 
     /** One lesson of a course: which catalogue lesson, the steps it keeps, and an optional new title, subtitle and blurb. */
@@ -362,6 +366,7 @@ public final class LessonStudio extends JPanel {
                                     null, "Using orbits to find mass",
                                     "Race the planets around the Sun, switch off gravity, and weigh Jupiter using only its "
                                   + "moons."),
+                            new Entry(TIDES, GUIDED),                   // Day 12
                             new Entry(LIGHT, GUIDED,
                                     "Luminosity & Flux", "Why sunlight is weaker farther out",
                                     "Put a bubble around the Sun and count the light going through it, then watch the same "
@@ -379,7 +384,9 @@ public final class LessonStudio extends JPanel {
                                     "Widen a mirror until Neptune appears, split Pluto from its moon, and see why "
                                   + "telescopes go on mountains and into space."),
                             new Entry(JUPITER_MOONS, GUIDED),           // Days 25-27
+                            new Entry(RINGS, GUIDED),                   // Days 25-27
                             new Entry(KIRKWOOD, GUIDED),                // Day 28
+                            new Entry(COMETS, GUIDED),                  // Days 28-29
                             new Entry(WOBBLE, GUIDED,
                                     null, "Finding planets around other stars",
                                     "Watch the Sun wobble as Jupiter tugs on it, see its light shift, and catch a planet "
@@ -813,6 +820,7 @@ public final class LessonStudio extends JPanel {
             host.enlarge(s.sizedPlanet, sizeNow);
             host.symbolSize(s.symbolPx);
             host.bodyNames(!s.guided);
+            host.cometTails(true);
         }
         if (s.base != null) { s.base.predict.reset(); s.base.predict.skipped = s.quiz.solved; }   // its scene keeps the answer back
         if (s.guided) overlay.hud.boxes.clear();                       // labels needn't keep clear of the last step's boxes
@@ -2619,6 +2627,8 @@ public final class LessonStudio extends JPanel {
         void symbolSize(double px);
         /** Whether the simulation writes its own small names beside moons and comets (guided steps write theirs). */
         void bodyNames(boolean on);
+        /** Whether the simulation draws its own tails on comets (on again at each step). */
+        void cometTails(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
         void holdMoonSpin(boolean hold);
         /** Paint the Moon's face as seen from Earth now, north up, as a disc at (cx, cy): for insets. */

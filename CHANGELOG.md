@@ -11,6 +11,7 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Help > What's new lists the changes in each version.
 - AST101 lessons are rewritten for first-year students: each step asks a question, lets you predict the answer, then plays it out in the scene.
 - AST101 study tools: goals for each lesson, a recap with pictures, a glossary you can click from the steps, practice on missed questions and a ten-question exam review.
+- Three new AST101 lessons: Tides, Saturn's Rings, and Comets and Shooting Stars.
 - Sky from Earth shows the Milky Way as measured by the Gaia spacecraft, with many more faint stars.
 
 ### Improved

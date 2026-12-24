@@ -264,7 +264,7 @@ public class SolarSystemSimulation extends JPanel
             lessonSized = -1;
             lessonSize = 1;
             lessonSymbol = 0;
-            bodyNamesOn = true;
+            bodyNamesOn = cometTailsOn = true;
             lunaSpinHeld = Double.NaN;
             computeBarycenter();
             updateTimeScaleLabel();
@@ -474,6 +474,7 @@ public class SolarSystemSimulation extends JPanel
         public double enlargement() { return lessonSize; }
         public void symbolSize(double px) { lessonSymbol = px; }
         public void bodyNames(boolean on) { bodyNamesOn = on; }
+        public void cometTails(boolean on) { cometTailsOn = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
             if (!hold) return;
@@ -683,6 +684,8 @@ public class SolarSystemSimulation extends JPanel
     private double lessonSymbol;
     /** Small names beside moons and comets; off in the guided lessons, which write their own. */
     private boolean bodyNamesOn = true;
+    /** The simulation's own comet tails; off where a lesson draws them itself. */
+    private boolean cometTailsOn = true;
     /** The radius (px) a lesson never lets planet {@code i} shrink below; bigger planets have bigger symbols. */
     private double symbolPx(int i) {
         if (lessonSymbol <= 0) return i == EARTH_INDEX ? 6 : 5;
@@ -4881,7 +4884,7 @@ public class SolarSystemSimulation extends JPanel
             if (!inFront(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z)) continue;   // nucleus behind camera
             double px = projX(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z), py = projY(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z);
 
-            if (sb.comet) drawCometTail(g2, sb, px, py, sunSX, sunSY);
+            if (sb.comet && cometTailsOn) drawCometTail(g2, sb, px, py, sunSX, sunSY);
 
             double r = sb.comet ? 2.6 : 2.4;
             g2.setColor(sb.color);

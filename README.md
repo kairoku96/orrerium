@@ -228,7 +228,7 @@ Open **Education → Lessons...** (or pick a lesson directly from the Education 
 The lessons come in **course bundles**: pick **AST101** (*Exploring the Solar System*) or **AST221**
 (*Astrophysics I*) at the top of the lesson list, or from the course submenus of the Education menu. A
 bundle has its own lessons in its own order, and keeps only the steps that match that course's slides.
-AST101 has fifteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
+AST101 has eighteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
 integrals; `docs/LESSON_PLAN_AST101.md` maps them to the AST101 slides and lists the topics still without
 a lesson. The app opens on AST101 the first time and then remembers the last course you picked.
 Lessons run on the live simulation. A lesson panel docks on the right, and each
