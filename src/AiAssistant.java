@@ -117,7 +117,7 @@ final class AiAssistant {
               + "have real moons; Saturn has rings. Optional comets, asteroids/NEOs, and "
               + "distant centaurs/TNOs can be shown.\n"
               + "KEYBOARD CONTROLS:\n"
-              + "- Mouse wheel: zoom in/out.\n"
+              + "- Mouse wheel: zoom in/out. Scrolling out goes on past the planets, among the stars at their measured distances, to 1,000 light-years; there a click picks a star and G goes to one.\n"
               + "- Ctrl + mouse wheel: change time speed (doubles/halves it).\n"
               + "- Click a planet: follow/unfollow it. Click a moon (while following a "
               + "planet): follow/unfollow that moon.\n"

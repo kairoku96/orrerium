@@ -238,6 +238,17 @@ final class GLSphereRenderer implements GLEventListener {
         stripSent = false;
     }
 
+    /**
+     * Take over the frame {@code lost} was recording when its GPU context was lost: {@link #end}
+     * then draws all of it here.
+     */
+    void resume(GLSphereRenderer lost) {
+        begin(lost.frameW, lost.frameH);
+        items.addAll(lost.items);
+        exposure = lost.exposure;
+        metering = lost.metering;
+    }
+
     /** Queue a lit, textured sphere. The caller must not change {@code s} afterwards. */
     void sphere(Sphere s) {
         if (s.w > 0 && s.h > 0 && s.rgb != null) items.add(s);
@@ -269,11 +280,11 @@ final class GLSphereRenderer implements GLEventListener {
     /**
      * Draw the recorded bodies and call {@code compose} with them, while the GPU's buffer is
      * mapped, to lay them into the frame. Not called if there are none in view, or on failure.
-     * False if the GPU failed (see {@link #lastError}).
+     * False if the GPU failed (see {@link #lastError}); the frame is then kept, for {@link #resume}.
      */
     boolean end(java.util.function.Consumer<Bodies> compose) {
         meterSums[0] = meterSums[1] = meterSums[2] = 0;
-        if (!isAvailable()) { items.clear(); return false; }
+        if (!isAvailable()) return false;
         if (items.isEmpty()) return true;
         // The rectangles to read back: the union of what each item covers, merged until disjoint
         // (an overlap read twice would be laid over the background twice).
@@ -307,7 +318,7 @@ final class GLSphereRenderer implements GLEventListener {
             lastError = t.toString();
             available = false;
         }
-        items.clear();
+        if (frameOk) items.clear();
         this.compose = null;
         return frameOk;
     }

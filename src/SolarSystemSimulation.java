@@ -1190,9 +1190,45 @@ public class SolarSystemSimulation extends JPanel
     private double[] beforeFlight;
     private boolean beforeFlightAuto;
 
+    // Out among the stars the ordinary view is drawn as a flight is, from the camera's true place;
+    // it is still scrolled and turned about the Sun or the planet it follows, and nothing is entered or left.
+
+    /** True where the ordinary view has been scrolled out past {@link #AFAR}: {@link #flying} is then set too. */
+    boolean afar = false;
+    /** The camera's distance from its target (m) beyond which the stars are drawn at their places. */
+    static final double AFAR = 200 * StarFlight.AU;
+
+    /** Flying by hand, or on a trip: the flight has the camera. */
+    private boolean steering() { return flying && !afar; }
+
+    /** Take the ordinary view among the stars, or back from them, by how far its camera is. */
+    private void seeAfar() {
+        if (steering()) return;
+        double d = computeCameraDistance();
+        if (d <= AFAR || moonViewActive || skyViewActive || earthExplorerActive || lessonActive() || cinema != null || cinematicFrame
+                || shot != null || missionPlayer.controlsCamera() || StarSpace.get() == null) { leaveAfar(); return; }
+        if (flight == null) flight = new StarFlight(flightHost);
+        if (!afar) flight.picked = -1;
+        flying = afar = true;
+        flight.place(cameraFromSun(d));
+    }
+
+    private void leaveAfar() {
+        if (!afar) return;
+        flying = afar = false;
+        alien = null;
+        alienLeft = new int[0];
+    }
+
+    /** The camera's place (m from the Sun, world axes), {@code d} from its target. */
+    private double[] cameraFromSun(double d) {
+        return new double[]{camX + viewSinY * viewSinP * d - sunBarycenterX, camY + viewCosY * viewSinP * d - sunBarycenterY, camZ + viewCosP * d};
+    }
+
     /** Fly from where the camera is, looking the way it looks. */
     void enterFlight() {
-        if (flying) return;
+        if (steering()) return;
+        leaveAfar();
         if (cinema != null) leaveCinema();
         if (lessonActive()) lessonStudio.exitLesson();
         if (missionPlayer.isActive()) missionPlayer.stop();
@@ -1204,8 +1240,7 @@ public class SolarSystemSimulation extends JPanel
         spinYawV = spinPitchV = 0;
         beforeFlight = new double[]{camX, camY, camZ, currentZoom, targetZoom, viewYawRad, viewPitchRad};
         beforeFlightAuto = autoZoomEnabled;
-        double d = computeCameraDistance();
-        double[] eye = {camX + viewSinY * viewSinP * d - sunBarycenterX, camY + viewCosY * viewSinP * d - sunBarycenterY, camZ + viewCosP * d};
+        double[] eye = cameraFromSun(computeCameraDistance());
         draggingView = false;
         flying = true;
         flight.open(eye);
@@ -1215,6 +1250,7 @@ public class SolarSystemSimulation extends JPanel
     }
 
     void exitFlight() {
+        leaveAfar();
         if (!flying) return;
         flying = false;
         alien = null;
@@ -1460,7 +1496,12 @@ public class SolarSystemSimulation extends JPanel
 
     private JMenuItem tripItem(String text, Runnable go) {
         JMenuItem m = new JMenuItem(text);
-        m.addActionListener(_ -> { requestFocusInWindow(); if (flying) go.run(); });
+        m.addActionListener(_ -> {
+            requestFocusInWindow();
+            if (!flying) return;
+            if (afar) { int k = flight.picked; enterFlight(); flight.picked = k; }   // a trip is flown
+            go.run();
+        });
         return m;
     }
 
@@ -1642,7 +1683,8 @@ public class SolarSystemSimulation extends JPanel
     private boolean lostInSun(double a) {
         if (!flying) return false;
         double d = StarFlight.length(flight.eye);
-        return d > 2 * a && a / d * focalPx() < 14;
+        double least = 14 * (afar ? Math.min(1, d / AFAR - 1) : 1);     // (scrolling out, one after another)
+        return d > 2 * a && a / d * focalPx() < least;
     }
 
     /** False in flight for a moon too close to its planet, seen from here, to have a name and an orbit of its own. */
@@ -1664,11 +1706,12 @@ public class SolarSystemSimulation extends JPanel
             if (away > 2000 * StarFlight.AU) starLabel(g2, taken, "Sun", new double[]{-flight.eye[0], -flight.eye[1], -flight.eye[2]}, f, new Color(255, 214, 120));
             if (p != null) {
                 if (flight.picked >= 0 && (alien == null || flight.picked != alien.star())) starLabel(g2, taken, flightHost.starName(flight.picked), toStar(p, flight.picked), f, new Color(150, 220, 255));
-                if (eyeAdapt() > 0.05) for (int i : flightNames(p)) if (i != flight.picked && Arrays.stream(alienLeft).noneMatch(k -> k == i)) starLabel(g2, taken, flightHost.starName(i), toStar(p, i), f, new Color(185, 200, 230));
+                int names = afar ? (int) (255 * Math.max(0, Math.min(1, away / AFAR / 5 - 0.4))) : 255;   // (they come in as the planets shrink)
+                if (eyeAdapt() > 0.05 && names > 0) for (int i : flightNames(p)) if (i != flight.picked && Arrays.stream(alienLeft).noneMatch(k -> k == i)) starLabel(g2, taken, flightHost.starName(i), toStar(p, i), f, new Color(185, 200, 230, names));
             }
         }
         g2.setFont(font);
-        if (!uiPanelsVisible) return;
+        if (!uiPanelsVisible || afar) return;                     // (the ordinary view has its own panel)
         double[] to = flight.body[0] == StarFlight.OTHER && flight.picked == pickPlanet(flight.body[1]) ? null : toPicked();
         flight.paintText(g2, w, h, flight.rows(pickedName(), to == null ? Double.NaN : StarFlight.length(to)));
     }
@@ -1757,7 +1800,7 @@ public class SolarSystemSimulation extends JPanel
             if (s != null && Math.hypot(s[0] - mx, s[1] - my) < r && n < nearest && !hiddenByBody(d)) { nearest = n; found = pickPlanet(k); }
         }
         flight.picked = found;
-        if (found != -1) { flight.stop(); flightHost.face(toPicked()); }
+        if (found != -1 && !afar) { flight.stop(); flightHost.face(toPicked()); }
         repaint();
     }
 
@@ -2362,13 +2405,17 @@ public class SolarSystemSimulation extends JPanel
     /**
      * Draw the bodies of the 3-D view on the GPU ({@link GLSphereRenderer}, one pass per frame;
      * see {@link #beginGpuFrame}) instead of shading them per pixel on the CPU. On by default;
-     * the CPU path stays as the fallback, used automatically if no GL context can be made.
+     * the CPU path stays as the fallback, used automatically if no GL context can be made. This is
+     * the user's choice, which a failing GPU doesn't change (see {@link #gpuInUse}).
      * Toggled by key <b>G</b> / the View menu; {@code -Dsss.cpu} starts on the CPU.
      */
     boolean gpuSpheres = System.getProperty("sss.cpu") == null;
     /** Lazily-created off-screen GPU sphere shader; null until first needed, then cached. */
     private GLSphereRenderer glSpheres;
     private boolean glSpheresTried = false;
+    /** When to make {@link #glSpheres} again after its context was lost. */
+    private final GpuRetry gpuRetry = new GpuRetry();
+    private boolean gpuLost;
 
     /** The GPU frame being recorded while the 3-D view paints, or null when bodies draw directly. */
     private GpuFrame gpuFrame;
@@ -2400,7 +2447,7 @@ public class SolarSystemSimulation extends JPanel
         gpuSky = null;
         if (!gpuSpheres) return screen;
         GLSphereRenderer r = gpuRenderer();
-        if (r == null || !r.isAvailable()) { gpuSpheres = false; return screen; }
+        if (r == null || !r.isAvailable()) return screen;
         AffineTransform at = screen.getTransform();
         if (at.getShearX() != 0 || at.getShearY() != 0 || at.getScaleX() <= 0 || at.getScaleY() <= 0) return screen;
         double sx = at.getScaleX(), sy = at.getScaleY();
@@ -2451,8 +2498,8 @@ public class SolarSystemSimulation extends JPanel
 
     /**
      * Draw the recorded frame (see {@link #beginGpuFrame}) onto the screen and return the screen
-     * graphics to go on painting with. If the GPU fails, the frame's bodies are lost, the view
-     * switches to the CPU and repaints.
+     * graphics to go on painting with. If the GPU's context was lost, the frame is drawn with a new
+     * one; if that fails too, its bodies are lost, and the view switches to the CPU and repaints.
      */
     private Graphics2D endGpuFrame(Graphics2D g2) {
         GpuFrame f = gpuFrame;
@@ -2479,14 +2526,20 @@ public class SolarSystemSimulation extends JPanel
                 }
             });
         };
-        boolean drawn = f.gl().end(compose);
-        if (!composed[0]) compose.accept(null);             // no bodies in view, or the GPU failed
-        if (metering && drawn) { double[] m = f.gl().meter(); addMeter(m[0], m[1], m[2]); }
-        if (!drawn) {
-            System.err.println("GPU frame failed, using the CPU path: " + f.gl().lastError());
-            gpuSpheres = false;
-            repaint();
+        GLSphereRenderer gl = f.gl();
+        boolean drawn = gl.end(compose);
+        while (!drawn) {
+            loseGpu(gl.lastError());
+            GLSphereRenderer fresh = composed[0] ? null : gpuRenderer();     // null if it must wait
+            if (fresh == null || !fresh.isAvailable()) break;
+            fresh.resume(gl);
+            gl = fresh;
+            drawn = gl.end(compose);
         }
+        if (!composed[0]) compose.accept(null);             // no bodies in view, or the GPU failed
+        if (drawn) gpuRetry.worked(System.nanoTime());
+        else repaint();
+        if (metering && drawn) { double[] m = gl.meter(); addMeter(m[0], m[1], m[2]); }
         gpuOverlayClean = true;
         Graphics2D s = f.screen();
         s.setTransform(new AffineTransform());
@@ -2607,11 +2660,30 @@ public class SolarSystemSimulation extends JPanel
     }
 
     /**
-     * The GPU sphere renderer, created on first use. Returns null (and leaves
-     * {@link #gpuSpheres} logically inert) if an off-screen GL context can't be made,
-     * so the caller silently keeps the CPU path.
+     * The GPU sphere renderer, created on first use, and again (with its maps, as they are drawn)
+     * when {@link #gpuRetry} allows it after its context was lost. Returns null, or one that is not
+     * available, if an off-screen GL context can't be made, so the caller keeps the CPU path.
      */
     GLSphereRenderer gpuRenderer() {
+        if (gpuLost && gpuRetry.due(System.nanoTime())) {
+            GLSphereRenderer r = null;
+            String error;
+            try {
+                r = new GLSphereRenderer();
+                r.setMapLoading(SYNC_TEXTURE_LOADS, this::repaint);
+                error = r.isAvailable() ? null : r.lastError();
+            } catch (Throwable t) {
+                error = t.toString();
+            }
+            if (error == null) {
+                glSpheres = r;
+                gpuLost = false;
+                System.err.println("GPU drawing restored");
+            } else {
+                if (r != null) r.dispose();
+                loseGpu(error);
+            }
+        }
         if (glSpheres == null && !glSpheresTried) {
             glSpheresTried = true;
             try {
@@ -2629,9 +2701,29 @@ public class SolarSystemSimulation extends JPanel
         return glSpheres;
     }
 
-    /** True once creating the GPU renderer has been tried and failed. */
+    /** The GPU's context is gone, or a new one could not be made: let go of it and note when to try again. */
+    private void loseGpu(String error) {
+        double wait = gpuRetry.failed(System.nanoTime());
+        System.err.println("GPU frame failed, " + (wait < 0 ? "using the CPU path" : wait > 0 ? "using the CPU path for " + (int) wait + " s" : "starting it again")
+                + ": " + String.valueOf(error).lines().findFirst().orElse(""));
+        if (glSpheres != null) glSpheres.dispose();
+        glSpheres = null;
+        gpuLost = true;
+    }
+
+    /** True once creating the GPU renderer has been tried and failed, and it won't be tried again. */
     boolean gpuKnownUnavailable() {
-        return glSpheresTried && (glSpheres == null || !glSpheres.isAvailable());
+        return gpuLost ? gpuRetry.gaveUp() : glSpheresTried && (glSpheres == null || !glSpheres.isAvailable());
+    }
+
+    /** Whether the bodies are drawn on the GPU, but for a wait after a lost context: what the View menu shows. */
+    boolean gpuInUse() { return gpuSpheres && !gpuKnownUnavailable(); }
+
+    /** The user turns GPU rendering on or off. On also tries again a GPU that was given up after it had worked. */
+    void setGpuRendering(boolean on) {
+        if (on && gpuLost) gpuRetry.reset();
+        if (on && gpuKnownUnavailable()) return;            // there is none: stay on the CPU
+        gpuSpheres = on;
     }
 
     private static volatile Thread glWarmUp;
@@ -2772,9 +2864,10 @@ public class SolarSystemSimulation extends JPanel
             enterMoonView();
             return true;
         }
-        if (flying) {
+        if (afar && code == KeyEvent.VK_G) { openTrips(); return true; }
+        if (steering()) {
             if (code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_F) {
-                if (code != KeyEvent.VK_F && flight.going() != null) flight.stop(); else exitFlight();
+                if (code != KeyEvent.VK_F && flight.going() != null) flight.stop(); else { exitFlight(); seeAfar(); }
                 return true;
             }
             if (code == KeyEvent.VK_G) { openTrips(); return true; }
@@ -2834,13 +2927,7 @@ public class SolarSystemSimulation extends JPanel
             case KeyEvent.VK_E -> showEclipses = !showEclipses;
             case KeyEvent.VK_C -> showClouds = !showClouds;
             case KeyEvent.VK_I -> showNightLights = !showNightLights;
-            case KeyEvent.VK_G -> {
-                gpuSpheres = !gpuSpheres;
-                if (gpuSpheres) {
-                    GLSphereRenderer r = gpuRenderer();
-                    if (r == null || !r.isAvailable()) gpuSpheres = false;  // no GPU: stay on CPU
-                }
-            }
+            case KeyEvent.VK_G -> setGpuRendering(!gpuInUse());
             // View pitch: [ tilts back toward top-down, ] tilts toward edge-on, \ resets. The
             // view glides there (see easeView) rather than jumping, and repeats stack up.
             case KeyEvent.VK_OPEN_BRACKET  -> turnViewBy(0, -Math.toRadians(KEY_TURN_DEG));
@@ -2906,7 +2993,7 @@ public class SolarSystemSimulation extends JPanel
             setTimeScaleAndSync(proposed);
         } else if (moonViewActive) {
             moonView.zoom(e.getPreciseWheelRotation());
-        } else if (flying) {
+        } else if (steering()) {
             flight.wheel(e.getPreciseWheelRotation());
         } else if (skyViewActive) {
             skyView().zoom(e.getPreciseWheelRotation());
@@ -2974,9 +3061,13 @@ public class SolarSystemSimulation extends JPanel
         double f = focalPx() / METERS_TO_PIXELS;                     // eye distance = f / zoom
         double from = Double.isNaN(zoomGoal) ? currentZoom : zoomGoal;
         double alt = Math.max(f / from - rf, 1e-9);
+        if (f / from > AFAR) factor *= factor;                       // (between the stars it is a long way)
         double z = f / (rf + alt / factor);
         double max = missionPlayer.controlsCamera() ? 2e8 : maxManualZoom();
-        zoomGoal = Math.max(0.02, Math.min(z, max));
+        boolean stars = !lessonActive() && !missionPlayer.controlsCamera() && StarSpace.get() != null;
+        double least = stars ? zoomForEyeDistance(StarFlight.FAR) : 0.02;
+        if (stars && z < least && from <= least * 1.001) flashNotice("1,000 light-years: as far as the view goes");
+        zoomGoal = Math.max(least, Math.min(z, max));
         targetZoom = zoomGoal;
     }
 
@@ -3037,7 +3128,7 @@ public class SolarSystemSimulation extends JPanel
     private void handleClick(int mx, int my) {
         exitSearchModeIfActive();
         if (moonViewActive) { moonView.click(mx, my); return; }
-        if (flying) { pickStar(mx, my); return; }
+        if (flying && (!afar || lostInSun(40 * AU) || !bodyUnder(mx, my))) { pickStar(mx, my); return; }
         if (skyViewActive) { lessonSteer = false; skyView().click(mx, my); return; }
         if (earthExplorerActive) return;   // clicks don't select bodies while exploring Earth
         int cx = getWidth() / 2, cy = getHeight() / 2;
@@ -3144,8 +3235,8 @@ public class SolarSystemSimulation extends JPanel
         cutShot();                               // a click takes the view back from a shot in place
         pressX = e.getX(); pressY = e.getY();
         pressMoved = false;
-        pressOnRuler = !moonViewActive && !flying && handleScaleRulerClick(e.getX(), e.getY(), getHeight());
-        pressOnButton = !moonViewActive && !flying && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
+        pressOnRuler = !moonViewActive && !steering() && handleScaleRulerClick(e.getX(), e.getY(), getHeight());
+        pressOnButton = !moonViewActive && !steering() && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
         draggingView = !pressOnRuler && !pressOnButton;   // otherwise a bare drag orbits the view
         spinYawV = spinPitchV = 0;               // catching a spinning view stops it
         yawGoal = pitchGoal = Double.NaN;
@@ -3168,7 +3259,7 @@ public class SolarSystemSimulation extends JPanel
         missionPlayer.setPointer(e.getX(), e.getY(), false);
         if (click && !pressOnRuler) {
             if (lessonActive() && e.getClickCount() == 2) { lessonStudio.reaim(); }   // back to the step's view
-            else if (!moonViewActive && !flying && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
+            else if (!moonViewActive && !steering() && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
             else handleClick(e.getX(), e.getY());
         }
         updateHoverCursor(e.getX(), e.getY());
@@ -3190,7 +3281,7 @@ public class SolarSystemSimulation extends JPanel
     private void updateHoverCursor(int mx, int my) {
         int type = Cursor.DEFAULT_CURSOR;
         if (moonViewActive) { if (moonView.onButton(mx, my)) type = Cursor.HAND_CURSOR; }
-        else if (flying) type = Cursor.DEFAULT_CURSOR;
+        else if (steering()) type = Cursor.DEFAULT_CURSOR;
         else if (!skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(mx, my)) type = Cursor.HAND_CURSOR;
         else if (getScaleRulerBounds(getHeight()).contains(mx, my)) type = Cursor.MOVE_CURSOR;
         else if (!skyViewActive && !earthExplorerActive && bodyUnder(mx, my)) type = Cursor.HAND_CURSOR;
@@ -3258,7 +3349,7 @@ public class SolarSystemSimulation extends JPanel
             repaint();
             return;
         }
-        if (flying) {                            // look around from where one is: the scene follows the pointer
+        if (steering()) {                        // look around from where one is: the scene follows the pointer
             double k = 1 / focalPx();
             flightHost.turn(-(e.getX() - lastDragX) * k, (e.getY() - lastDragY) * k);
             lastDragX = e.getX();
@@ -4256,8 +4347,9 @@ public class SolarSystemSimulation extends JPanel
             if (cinema != null) cinema.paint(g2, getWidth(), getHeight());
             return;
         }
-        if (flying) { paintFlight(g2); drawNotice(g2); return; }
+        if (flying) paintFlight(g2);
         drawNotice(g2);
+        if (steering()) return;
 
         // A shot in place: the scene alone, its title card and how to take the view back.
         if (shot != null) {
@@ -4521,7 +4613,7 @@ public class SolarSystemSimulation extends JPanel
     /** How far the camera is from the middle of the body it follows; else of the one it is close to; else of the Sun. */
     private String cameraDistanceText() {
         double d = computeCameraDistance();
-        double[] eye = {camX + viewSinY * viewSinP * d - sunBarycenterX, camY + viewCosY * viewSinP * d - sunBarycenterY, camZ + viewCosP * d};
+        double[] eye = cameraFromSun(d);
         int[] b = {-1, -1};
         if (cameraFocusIndex >= 0 && (followingPlanet || followingMoon)) b = new int[]{cameraFocusIndex, followingMoon ? cameraFocusMoon : -1};
         else {
@@ -4551,6 +4643,9 @@ public class SolarSystemSimulation extends JPanel
         java.util.List<String[]> rows = new ArrayList<>();
         rows.add(new String[]{"Camera", cameraDistanceText()
                 + (followingPlanet && autoZoomEnabled ? "  (auto)" : "")});
+        if (afar && flight.star >= 0 && StarFlight.length(flight.eye) > 0.1 * StarFlight.LY) rows.add(new String[]{"Nearest star", flight.starAway < StarFlight.length(flight.eye)
+                ? flightHost.starName(flight.star) + ", " + StarFlight.distance(flight.starAway) : "the Sun"});
+        if (afar && toPicked() != null) rows.add(new String[]{"Picked", pickedName() + ", " + StarFlight.distance(StarFlight.length(toPicked())) + "  (G: go)"});
         rows.add(new String[]{"Time", formatTimeScale(timeScale)});
         String local = simLocalDateString();
         rows.add(new String[]{"Date", local != null ? local : simDateString()});
@@ -5222,6 +5317,7 @@ public class SolarSystemSimulation extends JPanel
     private String aiContextSnapshotNow() {
         StringBuilder b = new StringBuilder(4096);
         b.append("Current view: ").append(moonViewActive ? "Standing on the Moon, at the Apollo 17 landing site"
+                : afar ? "3-D Solar System, scrolled out among the stars: the camera is " + StarFlight.distance(StarFlight.length(flight.eye)) + " from the Sun"
                 : flying ? "Flying through space, " + StarFlight.distance(StarFlight.length(flight.eye)) + " from the Sun"
                 : skyViewActive ? "Sky from Earth (planetarium)"
                 : earthExplorerActive ? "Earth Explorer (zoomed-in globe)" : "3-D Solar System").append('\n');
@@ -6936,7 +7032,7 @@ public class SolarSystemSimulation extends JPanel
     /** Radius (m) of the body the camera is following, or 0. */
     double followedRadiusMeters() {
         int i = cameraFocusIndex;
-        if (i < 0 || flying) return 0.0;
+        if (i < 0 || steering()) return 0.0;
         if (followingMoon && cameraFocusMoon >= 0 && cameraFocusMoon < MOON_RADIUS_M[i].length) return MOON_RADIUS_M[i][cameraFocusMoon];
         if (followingPlanet) return RADIUS_M[i];
         return 0.0;
@@ -8851,7 +8947,8 @@ public class SolarSystemSimulation extends JPanel
         double minMeters = minPixels / pixelsPerMeter;   // shortest physical length the bar may show
 
         double unitMeters; String unitName;
-        if (minMeters >= 0.001 * AU)  { unitMeters = AU;     unitName = "AU"; }
+        if (minMeters >= 0.05 * StarFlight.LY) { unitMeters = StarFlight.LY; unitName = "light-years"; }
+        else if (minMeters >= 0.001 * AU)  { unitMeters = AU;     unitName = "AU"; }
         else if (minMeters >= 1000.0) { unitMeters = 1000.0; unitName = "km"; }
         else                          { unitMeters = 1.0;    unitName = "m";  }
 
@@ -8987,6 +9084,8 @@ public class SolarSystemSimulation extends JPanel
 
     private String formatLightTime(double meters) {
         double ls = meters / 299_792_458.0;                     // light-seconds
+        if (ls >= 365.25 * 86400) return "light takes " + trimZeros(String.format("%,.2f", ls / (365.25 * 86400))) + " years";
+        if (ls >= 2 * 86400) return String.format("%.2f light-days", ls / 86400);
         if (ls >= 3600.0) return String.format("%.2f light-hours",   ls / 3600.0);
         if (ls >= 60.0)   return String.format("%.2f light-minutes", ls / 60.0);
         if (ls >= 1.0)    return String.format("%.2f light-seconds", ls);
@@ -9360,7 +9459,7 @@ public class SolarSystemSimulation extends JPanel
         // A playing mission steers the camera onto its spacecraft (and paces the clock).
         missionPlayer.tick(dtReal);
         boolean missionCam = missionPlayer.controlsCamera();
-        if (flying) {
+        if (steering()) {
             flight.tick(dtReal);
             placeFlight();
         } else if (missionCam) {
@@ -9454,7 +9553,7 @@ public class SolarSystemSimulation extends JPanel
 
         // Keep the followed body vertically centred under an oblique (tilted) view, so its
         // out-of-plane height doesn't push it off-screen when zoomed in.
-        if (missionCam || flying) {
+        if (missionCam || steering()) {
             // camZ was set on the spacecraft by the mission player.
         } else if (followingMoon && cameraFocusIndex >= 0 && cameraFocusMoon >= 0) {
             camZ = planetZ[cameraFocusIndex] + moonRelPos(cameraFocusIndex, cameraFocusMoon)[2];
@@ -9471,12 +9570,13 @@ public class SolarSystemSimulation extends JPanel
         /* ----- SMOOTH ZOOM INTERPOLATION ----- */
         // Auto-framing glides in log scale: a flight from the whole system to one planet is a
         // steady approach, not a lurch most of the way in the first frame.
-        if (autoZoomEnabled && !flying && Double.isNaN(zoomGoal) && targetZoom > 0 && currentZoom > 0) {
+        if (autoZoomEnabled && !steering() && Double.isNaN(zoomGoal) && targetZoom > 0 && currentZoom > 0) {
             double lerp = 1 - Math.exp(-ZOOM_SPEED * dtReal);
             currentZoom *= Math.exp(Math.log(targetZoom / currentZoom) * lerp);
         }
         easeCamera(dtReal);
-        if (flying) placeFlight();                               // (the view has turned: about the camera)
+        if (steering()) placeFlight();                           // (the view has turned: about the camera)
+        else seeAfar();
         if (earthExplorerActive) {
             double lerp = 1 - Math.exp(-ZOOM_SPEED * dtReal);
             geZoom *= Math.exp(Math.log(geTargetZoom / geZoom) * lerp);   // a steady descent, in log scale
@@ -9519,7 +9619,7 @@ public class SolarSystemSimulation extends JPanel
     private boolean frameNeedsPaint() {
         long now = System.nanoTime();
         long sig = sceneSignature();
-        boolean live = !simulationPaused || lessonActive() || moonViewActive || flying || skyViewActive || earthExplorerActive
+        boolean live = !simulationPaused || lessonActive() || moonViewActive || steering() || skyViewActive || earthExplorerActive
                 || missionPlayer.isActive() || now - lastInputNanos < INPUT_GRACE_NS;
         if (live || sig != lastPaintSig || now - lastPaintNanos > IDLE_REPAINT_NS) {
             lastPaintSig = sig;
@@ -9535,7 +9635,7 @@ public class SolarSystemSimulation extends JPanel
         double[] d = { simTimeSec, camX, camY, camZ, currentZoom, viewYawRad, viewPitchRad, timeScale };
         for (double v : d) h = h * 31 + Double.doubleToLongBits(v);
         int[] k = { getWidth(), getHeight(), selectedPlanet, selectedMoon, cameraFocusIndex, cameraFocusMoon,
-                followingPlanet ? 1 : 0, followingMoon ? 1 : 0, apparentPositions ? 1 : 0, gpuSpheres ? 1 : 0 };
+                followingPlanet ? 1 : 0, followingMoon ? 1 : 0, apparentPositions ? 1 : 0, gpuInUse() ? 1 : 0 };
         for (int v : k) h = h * 31 + v;
         return h;
     }

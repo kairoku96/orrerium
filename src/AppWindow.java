@@ -61,7 +61,8 @@ final class AppWindow {
         // A lesson changes what is shown; leaving it first restores the user's own choices.
         if (panel.lessonActive()) panel.lessonStudio.exitLesson();
         for (Toggle t : toggles) {
-            if (t.key() != null) s.put(t.key(), t.get().getAsBoolean());
+            // GPU rendering is saved as the user chose it, though a failing GPU shows it off.
+            if (t.key() != null) s.put(t.key(), t.key().equals(GPU_KEY) ? panel.gpuSpheres : t.get().getAsBoolean());
         }
         s.put("ui.size", panel.uiSize.name());
         if (panel.lessonStudio != null) s.put("lessons.course", panel.lessonStudio.courseCode());
@@ -74,6 +75,8 @@ final class AppWindow {
         s.put("window.maximized", (frame.getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH);
         s.save();
     }
+
+    private static final String GPU_KEY = "view.gpuRender";
 
     /** The window's last un-maximized bounds, so a maximized window still remembers its normal size. */
     private static final String NORMAL_BOUNDS = "sss.normalBounds";
@@ -475,15 +478,12 @@ final class AppWindow {
                 () -> panel.showNightLights, v -> panel.showNightLights = v));
         // -Dsss.cpu on the command line wins over the saved choice. (A new key: the old
         // "view.gpu" saved the former default, off.)
-        viewMenu.add(toggle(toggles, panel, System.getProperty("sss.cpu") == null ? "view.gpuRender" : null,
+        viewMenu.add(toggle(toggles, panel, System.getProperty("sss.cpu") == null ? GPU_KEY : null,
                 "GPU rendering", KeyEvent.VK_G,
-                () -> panel.gpuSpheres, v -> {
-                    // Refuse only a GPU already found missing. Making the GL context here would
-                    // hold up the window while the saved settings are applied; the first frame
-                    // makes it instead, and drops to the CPU path if there is none.
-                    if (v && panel.gpuKnownUnavailable()) v = false;
-                    panel.gpuSpheres = v;
-                }));
+                // This refuses only a GPU already found missing. Making the GL context here would
+                // hold up the window while the saved settings are applied; the first frame
+                // makes it instead, and drops to the CPU path if there is none.
+                panel::gpuInUse, panel::setGpuRendering));
         JMenuItem rateItem = viewMenu.add(toggle(toggles, panel, "view.displayRate", "Match the display's refresh rate", 0,
                 () -> panel.matchDisplayRate, v -> { panel.matchDisplayRate = v; panel.updateFramePeriod(); }));
         rateItem.setToolTipText("Smoother motion on a fast display; off holds the view to 60 frames a second, which saves battery");
@@ -569,7 +569,9 @@ final class AppWindow {
                 scrolling("""
                         Controls:
                         - Mouse wheel / + -: Fly the camera in/out
-                          (nearer a body, it slows as the surface comes up)
+                          (nearer a body, it slows as the surface comes up;
+                          farther out, it goes on among the stars, where
+                          a click picks a star and G goes to one)
                         - Drag: Orbit the view (flick to let it coast)
                         - [ ]: Tilt   , .: Turn   \\: Back to top-down
                         - Ctrl + wheel: Change time speed

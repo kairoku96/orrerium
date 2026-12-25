@@ -60,8 +60,14 @@ final class MoonTerrainRenderer {
     String gpu;
     double lastMs;
 
-    MoonTerrainRenderer(MoonTerrain ground) {
+    private float[] albedo;                               // the ground's colours, as loaded
+
+    MoonTerrainRenderer(MoonTerrain ground) { this(ground, null); }
+
+    /** In place of {@code lost}, whose GPU context is gone (or null): what it had worked out is used again. */
+    MoonTerrainRenderer(MoonTerrain ground, MoonTerrainRenderer lost) {
         this.ground = ground;
+        if (lost != null) { albedo = lost.albedo; coming = lost.horizon; }
         tex = new int[ground.levels.length];
         shade = new int[tex.length];
         shadeAll = new int[tex.length];
@@ -72,11 +78,18 @@ final class MoonTerrainRenderer {
         caps.setDoubleBuffered(false);
         caps.setDepthBits(0);
         drawable = GLDrawableFactory.getFactory(glp).createOffscreenAutoDrawable(null, caps, null, 16, 16);
-        drawable.display();
-        run(this::init);
+        try {
+            drawable.display();
+            run(this::init);
+        } catch (RuntimeException e) {
+            dispose();
+            throw e;
+        }
     }
 
-    void dispose() { drawable.destroy(); }
+    void dispose() {
+        try { drawable.destroy(); } catch (RuntimeException ignored) { }       // its context may be gone
+    }
 
     private void run(java.util.function.Consumer<GL2> work) {
         Throwable[] failed = new Throwable[1];
@@ -100,7 +113,8 @@ final class MoonTerrainRenderer {
         float[] phase = new float[181];
         for (int g = 0; g <= 180; g++) phase[g] = (float) LinearLight.regolithPhase(Math.toRadians(g));
         phaseTex = floatTexture(gl, 0, 181, 1, 1, phase);
-        albedoTex = floatTexture(gl, 0, ALBEDO_N, ALBEDO_N, 3, MoonLight.reflectance(ground, ALBEDO_N, MoonTerrain.REACH));
+        if (albedo == null) albedo = MoonLight.reflectance(ground, ALBEDO_N, MoonTerrain.REACH);
+        albedoTex = floatTexture(gl, 0, ALBEDO_N, ALBEDO_N, 3, albedo);
         int[] b = new int[2];
         gl.glGenBuffers(2, b, 0);
         vbo = b[0]; ibo = b[1];

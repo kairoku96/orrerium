@@ -87,7 +87,9 @@ The 3-D view's camera is a real one with a fixed lens: **scrolling flies it** to
 target (or away), so nearby bodies grow faster than distant ones, moons swing past, the stars
 keep their size, and a globe seen up close shows less than half of itself, its horizon closing
 in. Near a followed body each notch closes the same share of the remaining height, so the
-approach slows as the surface comes up; it stops 0.4 radii above the ground. **Drag** to orbit
+approach slows as the surface comes up; it stops 0.4 radii above the ground. Scrolling out goes
+on past the planets and among the stars, each at its measured distance, to 1,000 light-years
+(from 200 AU the sky is drawn from the camera's true place). **Drag** to orbit
 the view (a flick coasts briefly), **`[` `]`** tilt it, **`,` `.`** turn it, **`\`** returns to
 top-down, and **`+` `-`** fly in and out like the wheel. Each body is drawn in true perspective
 from its own direction, so one near the edge of a wide view shows the face and phase it has
