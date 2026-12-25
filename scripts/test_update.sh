@@ -34,7 +34,15 @@ if ! "$PY" -c '' 2>/dev/null; then PY=python; fi      # the Microsoft Store's py
 "$PY" -m http.server $PORT --bind 127.0.0.1 --directory "$T/new" > "$T/server.log" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
-sleep 1
+# Python takes the port, looks its own name up (slow on some Macs) and only then listens; a connection
+# made in between hangs until it times out. So wait until it answers.
+up=0
+for _ in $(seq 60); do
+    if curl -fsS --noproxy '*' --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/" 2>/dev/null; then up=1; break; fi
+    kill -0 $SERVER 2>/dev/null || break
+    sleep 1
+done
+[ $up = 1 ] || { cat "$T/server.log" >&2; fail "the local web server did not start"; }
 
 # The version a packaged app takes itself for is a line in its launcher's settings.
 make_old() { chmod u+w "$1"; sed "s/app-version=$NEW/app-version=$OLD/" "$1" > "$T/cfg"; cat "$T/cfg" > "$1"; }
@@ -90,8 +98,21 @@ else
         MSYS2_ARG_CONV_EXCL='*' "$T/old/Orrerium-$OLD-setup.exe" /qn /norestart "INSTALLDIR=$(cygpath -w "$A")" || fail "installing $OLD"
         update "$A/Orrerium.exe" "$A/app/Orrerium.cfg" "$T/home-installed" now
         say "removing it again"
-        powershell.exe -NoProfile -Command 'Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* |
-            Where-Object DisplayName -eq Orrerium | ForEach-Object { Start-Process msiexec -ArgumentList "/x", $_.PSChildName, "/qn" -Wait }'
+        # Windows Installer's own list: where the uninstall entry is in the registry depends on the account.
+        powershell.exe -NoProfile -Command '
+            $get = [Reflection.BindingFlags]::GetProperty
+            $msi = New-Object -ComObject WindowsInstaller.Installer
+            $found = 0
+            foreach ($p in $msi.GetType().InvokeMember("ProductsEx", $get, $null, $msi, @("", "", 7))) {
+                try { $name = $p.GetType().InvokeMember("InstallProperty", $get, $null, $p, @("ProductName")) } catch { continue }
+                if ($name -ne "Orrerium") { continue }
+                $found++
+                $code = $p.GetType().InvokeMember("ProductCode", $get, $null, $p, $null)
+                $run = Start-Process msiexec -ArgumentList "/x", $code, "/qn", "/norestart" -Wait -PassThru
+                if ($run.ExitCode -notin 0, 3010) { Write-Host "msiexec /x ended with $($run.ExitCode)"; exit 1 }
+            }
+            if ($found -eq 0) { Write-Host "Windows Installer lists no Orrerium"; exit 1 }
+            exit 0' || fail "uninstalling"
         [ ! -e "$A/Orrerium.exe" ] || fail "it was not uninstalled"
     fi
 fi
