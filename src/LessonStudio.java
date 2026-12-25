@@ -214,6 +214,10 @@ public final class LessonStudio extends JPanel {
         /** How big the planets' symbols are where their true discs are too small to see (px: the Earth's radius); 0: a few pixels. */
         double symbolPx;
         Step symbols(double px) { symbolPx = px; return this; }
+        /** A diagram of something that isn't out in space (an atom, a telescope's picture): drawn on a plain sheet, without sky, Sun or scale bar. */
+        boolean diagram;
+        Step diagram() { diagram = true; return this; }
+        boolean onSheet() { return diagram || base != null && base.diagram; }
         /** The camera goal moves with the clock: hold the view exactly on it once there, however fast time runs. */
         boolean locked;
         Step locked() { locked = true; return this; }
@@ -794,7 +798,7 @@ public final class LessonStudio extends JPanel {
         boolean first = stepIdx < 0;
         Step s = lesson.steps.get(i), prev = first || stepIdx >= n ? null : lesson.steps.get(stepIdx);
         // Switching between the sky and the 3-D view: keep the old picture to dissolve from.
-        fadeFrom = prev != null && prev.sky != s.sky ? snapshotCanvas() : null;
+        fadeFrom = prev != null && (prev.sky != s.sky || prev.onSheet() != s.onSheet()) ? snapshotCanvas() : null;
         if (prev != s) keepPicture(prev);
         if (pageOpen) closePages();
         if (review != null && prev != null && home(prev) != home(s)) {      // the next question's lesson starts afresh too
@@ -823,6 +827,7 @@ public final class LessonStudio extends JPanel {
             host.symbolSize(s.symbolPx);
             host.bodyNames(!s.guided);
             host.cometTails(true);
+            host.plainSheet(s.onSheet());
         }
         if (s.base != null) { s.base.predict.reset(); s.base.predict.skipped = s.quiz.solved; }   // its scene keeps the answer back
         if (s.guided) overlay.hud.boxes.clear();                       // labels needn't keep clear of the last step's boxes
@@ -2631,6 +2636,8 @@ public final class LessonStudio extends JPanel {
         void bodyNames(boolean on);
         /** Whether the simulation draws its own tails on comets (on again at each step). */
         void cometTails(boolean on);
+        /** Draw a plain sheet in place of the sky and everything in it: for a diagram. */
+        void plainSheet(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
         void holdMoonSpin(boolean hold);
         /** Paint the Moon's face as seen from Earth now, north up, as a disc at (cx, cy): for insets. */
@@ -2809,7 +2816,7 @@ public final class LessonStudio extends JPanel {
             r3.tidy = courseCode().equals("AST101");
             r3.keepClear = hud.boxes;
             hud.noteLift = presenting ? 44 : 0;
-            double[] sun = s.sky ? null : host.sunDisc();
+            double[] sun = s.sky || s.onSheet() ? null : host.sunDisc();
             if (sun != null) r3.occluder(sun[0], sun[1], sun[2], sun[3] / u);
             hud.clear();
             if (s.scene != null) s.scene.draw(r3, hud, simT);

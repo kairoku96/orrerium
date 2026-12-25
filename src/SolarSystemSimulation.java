@@ -265,6 +265,7 @@ public class SolarSystemSimulation extends JPanel
             lessonSize = 1;
             lessonSymbol = 0;
             bodyNamesOn = cometTailsOn = true;
+            plainSheet = false;
             lunaSpinHeld = Double.NaN;
             computeBarycenter();
             updateTimeScaleLabel();
@@ -475,6 +476,7 @@ public class SolarSystemSimulation extends JPanel
         public void symbolSize(double px) { lessonSymbol = px; }
         public void bodyNames(boolean on) { bodyNamesOn = on; }
         public void cometTails(boolean on) { cometTailsOn = on; }
+        public void plainSheet(boolean on) { plainSheet = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
             if (!hold) return;
@@ -686,6 +688,21 @@ public class SolarSystemSimulation extends JPanel
     private boolean bodyNamesOn = true;
     /** The simulation's own comet tails; off where a lesson draws them itself. */
     private boolean cometTailsOn = true;
+    /** The lesson step is a diagram, not a place in space (see {@link #paintSheet}). */
+    private boolean plainSheet = false;
+    private boolean onSheet() { return plainSheet && lessonActive() && shot == null; }
+
+    /** The background of a lesson's diagram: a slate sheet, lit in the middle, with faint squares. */
+    private static void paintSheet(Graphics2D g, int w, int h) {
+        Paint old = g.getPaint();
+        g.setPaint(new RadialGradientPaint(w / 2f, h / 2f, Math.max(1f, (float) Math.hypot(w, h) / 2), new float[]{0, 1},
+                new Color[]{new Color(45, 56, 82), new Color(25, 32, 50)}));
+        g.fillRect(0, 0, w, h);
+        g.setPaint(new Color(255, 255, 255, 9));
+        for (int x = w / 2 % 40; x < w; x += 40) g.fillRect(x, 0, 1, h);
+        for (int y = h / 2 % 40; y < h; y += 40) g.fillRect(0, y, w, 1);
+        g.setPaint(old);
+    }
     /** The radius (px) a lesson never lets planet {@code i} shrink below; bigger planets have bigger symbols. */
     private double symbolPx(int i) {
         if (lessonSymbol <= 0) return i == EARTH_INDEX ? 6 : 5;
@@ -3101,9 +3118,15 @@ public class SolarSystemSimulation extends JPanel
             synchronized (meterSums) { meterSums[0] = meterSums[1] = meterSums[2] = 0; }
         }
 
-        lastPaint3D = !earthExplorerActive && !skyViewActive;
+        lastPaint3D = !earthExplorerActive && !skyViewActive && !onSheet();
         // Google-Earth-style surface explorer takes over the whole canvas when active.
         if (earthExplorerActive) { drawEarthExplorer(g2); return; }
+        // So does a lesson's diagram.
+        if (onSheet()) {
+            paintSheet(g2, getWidth(), getHeight());
+            lessonStudio.paintOverlay(g2, getWidth(), getHeight());
+            return;
+        }
         // The planetarium likewise takes over the canvas.
         if (skyViewActive) {
             skyView().paint(g2, getWidth(), getHeight());

@@ -319,6 +319,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .diagram()
                 .enter(() -> { space.run(); java.util.Arrays.fill(taken, false); send(2); })
                 .controls(c -> c.choices("Send a packet of light", LIGHT, () -> light, this::send))
                 .scene((r, hud, t) -> {
@@ -410,6 +411,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("How does an atom take light away?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .diagram()
                 .enter(() -> { space.run(); send(1); })
                 .quiz("Why does hydrogen absorb only certain colours?", 1,
                       "Its electron can only be on certain levels. Light is absorbed only if it has exactly the energy for a jump between two of them.",
