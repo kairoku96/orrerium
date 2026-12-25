@@ -64,11 +64,11 @@ final class SkyLight {
     static final double EYE_SATURATION = 0.15;
     /** Share of a star's light in the wide halo of the point spread function. */
     static final double HALO = 0.03;
-    private static final double CORE_SIGMA = 0.55;
+    static final double CORE_SIGMA = 0.55;
     /** The halo's core radius (px). */
     static final double HALO_R0 = 1.5;
     /** Below this a star's pixel-summed light can't change a display code: skip it. */
-    private static final double MIN_ENERGY = 2e-5;
+    static final double MIN_ENERGY = 2e-5;
 
     /** Points: equatorial (ICRS) unit vectors and linear RGB flux in V = 10 stars. */
     private final float[] tx, ty, tz, tr, tg, tb;
@@ -192,6 +192,14 @@ final class SkyLight {
     double tycho(int i, double[] dir) {
         dir[0] = tx[i]; dir[1] = ty[i]; dir[2] = tz[i];
         return tv[i];
+    }
+
+    /** The width and height of level {@code l} of the diffuse light's map (each half the last), or null past the end. */
+    int[] mapSize(int l) { return l < mip.length ? new int[]{mipW[l], mipH[l]} : null; }
+
+    /** Rows {@code y0} to {@code y1} of that level, in S10 (r g b), into {@code out}. */
+    void mapRows(int l, int y0, int y1, float[] out) {
+        for (int i = 0, o = y0 * mipW[l] * 3, n = (y1 - y0) * mipW[l] * 3; i < n; i++) out[i] = DECODE[mip[l][o + i] & 0xFF];
     }
 
     /** B−V of Tycho-2 point {@code i}. */
@@ -488,7 +496,7 @@ final class SkyLight {
     }
 
     /** Halo light below which it can't change a display code near black. */
-    private static final double HALO_FLOOR = 1.5e-4;
+    static final double HALO_FLOOR = 1.5e-4;
 
     /**
      * How far (pixels from the centre) {@link #splat} or {@link #discHalo} draws for a source of

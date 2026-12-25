@@ -14,3 +14,8 @@ them from the six IMCCE files with a transcription of the authors' Fortran setup
 
 Rebuild with `java tools.FetchElpMpp02` from the project root. `MoonEphemerisTest` checks
 the result against the authors' reference positions and against JPL Horizons.
+
+`surface/apollo17.ter.gz` — the ground around the Apollo 17 landing site for `MoonTerrain`: heights every
+5 m to 5 km, 10 m to 18 km and 60 m to 105 km. Built by `scripts/build_moon_site.py` from the
+LROC NAC stereo heights `NAC_DTM_APOLLO17` (NASA/GSFC/Arizona State University) and SLDEM2015
+(LOLA and Kaguya; Barker et al. 2016). Measured heights only: nothing is exaggerated or added.

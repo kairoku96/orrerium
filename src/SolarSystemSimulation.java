@@ -206,6 +206,7 @@ public class SolarSystemSimulation extends JPanel
      */
     void onLessonActiveChanged(boolean active) {
         if (active && missionPlayer.isActive()) missionPlayer.stop();
+        if (active) exitMoonView();
         if (active) {
             lessonSaved = new Object[]{
                 planetVisible.clone(), showPlanetOrbits, showLabels, showComets, showAsteroids,
@@ -709,18 +710,37 @@ public class SolarSystemSimulation extends JPanel
     private void paintMoonFromEarth(Graphics2D g, double cx, double cy, double r) {
         double[] rel = moonRelPos(EARTH_INDEX, 0), m = bodyWorld("Moon");
         double d = Math.sqrt(rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]);
-        paintInset(g, cx, cy, r, m, new double[]{-rel[0] / d, -rel[1] / d, -rel[2] / d}, d / MOON_RADIUS_M[EARTH_INDEX][0], true);
+        paintInset(g, cx, cy, r, m, new double[]{-rel[0] / d, -rel[1] / d, -rel[2] / d}, d / MOON_RADIUS_M[EARTH_INDEX][0], true, Double.NaN);
     }
 
     /** The Earth now, from far off in the direction {@code eye} (a unit world vector), as {@link #paintMoonFromEarth} paints the Moon. */
     private void paintEarthFrom(Graphics2D g, double[] eye, double cx, double cy, double r) {
-        paintInset(g, cx, cy, r, bodyWorld("Earth"), eye, 200, false);
+        paintInset(g, cx, cy, r, bodyWorld("Earth"), eye, 200, false, Double.NaN);
     }
 
-    /** The Moon ({@code luna}) or the Earth, at world point m, from the direction {@code eye} at {@code k} of its radii. */
-    private void paintInset(Graphics2D g, double cx, double cy, double r, double[] m, double[] eye, double k, boolean luna) {
+    /** The Earth now for the view from the Moon: as it is, whatever the 3-D view's own settings. */
+    MoonSky.EarthPainter earthPainter() {
+        return new MoonSky.EarthPainter() {
+            @Override public double room() { return Math.min(getWidth(), getHeight()) / 2.0; }
+            @Override public void paint(Graphics2D g, double cx, double cy, double r, double[] eye, double k, double exposed) {
+                boolean clouds = showClouds, night = showNightLights;
+                try {
+                    // City lights are drawn far past their true light, to show beside the day side.
+                    showClouds = true; showNightLights = false;
+                    paintInset(g, cx, cy, r, bodyWorld("Earth"), eye, k, false, exposed);
+                } finally { showClouds = clouds; showNightLights = night; }
+            }
+        };
+    }
+
+    /**
+     * The Moon ({@code luna}) or the Earth, at world point m, from the direction {@code eye} at {@code k}
+     * of its radii. {@code exposed}: NaN to expose for it; or the exposure to use, which also draws the
+     * Earth with its air and the Moon's shadow whatever the settings.
+     */
+    private void paintInset(Graphics2D g, double cx, double cy, double r, double[] m, double[] eye, double k, boolean luna, double exposed) {
         double[] v = {viewSinY, viewCosY, viewSinP, viewCosP, viewSinR, viewCosR, exposure, sunAdapt, bodyAdapt};
-        boolean metered = metering, glare = sunGlare;
+        boolean metered = metering, glare = sunGlare, disc = sunSphere;
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             viewCosP = eye[2];
@@ -729,12 +749,14 @@ public class SolarSystemSimulation extends JPanel
             viewCosY = eye[1] / viewSinP;
             viewSinR = 0; viewCosR = 1;
             metering = sunGlare = false;
+            if (!Double.isNaN(exposed)) sunSphere = false;         // no Sun of the 3-D view's behind the air: MoonSky draws it
             nextIrr = irradianceAt(m[0], m[1], m[2]);
             nextGain = luna ? moonGain(EARTH_INDEX, 0) : 1;
             // The eye adapts to a crescent too: its lit part is far dimmer per area than a full Moon's.
             double[] toSun = viewLight(m[0], m[1], m[2]);
             double phase = luna ? LinearLight.regolithPhase(Math.acos(Math.max(-1, Math.min(1, toSun[2])))) : 1;
-            exposure = 1 / (nextIrr * nextGain * Math.max(0.08, phase));
+            boolean fixed = !Double.isNaN(exposed);
+            exposure = fixed ? exposed : 1 / (nextIrr * nextGain * Math.max(0.08, phase));
             sunAdapt = bodyAdapt = 1;
             insetLensK = k;
             // Drawn at the middle of the view, where it is seen straight on, and moved into place.
@@ -744,16 +766,25 @@ public class SolarSystemSimulation extends JPanel
             if (luna) drawTexturedSphere(g2, moonMapKey(EARTH_INDEX, 0), mx, my, r, lunaPole(), lunaSpin(m[0], m[1], m[2]),
                     false, L[0], L[1], L[2], null, 0, 0, null, true, null);
             else drawTexturedSphere(g2, planetMapKey(EARTH_INDEX), mx, my, r, planetPole(EARTH_INDEX), planetSpin(EARTH_INDEX),
-                    false, L[0], L[1], L[2], null, 0, 0, showAtmosphere ? Atmosphere.forPlanet(EARTH_INDEX) : null, false, null);
+                    false, L[0], L[1], L[2], fixed ? lunaOccluder() : null, fixed ? 1 : 0, fixed ? Math.asin(SUN_RADIUS_M / distToSun(m)) : 0,
+                    fixed || showAtmosphere ? Atmosphere.forPlanet(EARTH_INDEX) : null, false, null);
         } finally {
             viewSinY = v[0]; viewCosY = v[1]; viewSinP = v[2]; viewCosP = v[3]; viewSinR = v[4]; viewCosR = v[5];
             exposure = v[6]; sunAdapt = v[7]; bodyAdapt = v[8];
-            metering = metered; sunGlare = glare;
+            metering = metered; sunGlare = glare; sunSphere = disc;
             insetLensK = 0;
             nextIrr = nextGain = 1;
             g2.dispose();
         }
     }
+    /** The Moon as an occluder of the Earth's sunlight, in the view as it is set (see {@link #drawTexturedSphere}). */
+    private double[] lunaOccluder() {
+        double[] rel = moonRelPos(EARTH_INDEX, 0), v = worldToView(rel[0], rel[1], rel[2]);
+        double q = 1 / RADIUS_M[EARTH_INDEX];
+        return new double[]{v[0] * q, v[1] * q, v[2] * q, MOON_SIZE_RATIO[EARTH_INDEX][0]};
+    }
+    private double distToSun(double[] m) { return Math.hypot(Math.hypot(m[0] - sunBarycenterX, m[1] - sunBarycenterY), m[2]); }
+
     /** While a body is painted for an inset, its true distance in its own radii; else 0. */
     private double insetLensK;
 
@@ -1078,8 +1109,60 @@ public class SolarSystemSimulation extends JPanel
         return skyView;
     }
 
+    /* ==============================
+       STANDING ON THE MOON
+       ============================== */
+    /** The view from the Apollo 17 landing site (see {@link MoonView}). */
+    MoonView moonView;
+    boolean moonViewActive = false;
+    /** The clock's rate before the Moon view set it to real time, and whether it was paused. */
+    private double moonOldScale;
+    private boolean moonOldPaused;
+
+    /** Switch the canvas to the view from the Moon. The clock keeps its date and runs at true speed. */
+    void enterMoonView() {
+        if (moonViewActive) return;
+        if (cinema != null) leaveCinema();
+        if (lessonActive()) lessonStudio.exitLesson();
+        if (missionPlayer.isActive()) missionPlayer.stop();
+        if (earthExplorerActive) exitEarthExplorer();
+        if (skyViewActive) exitSkyView();
+        if (moonView == null) {
+            MoonSky.EarthPainter earth = earthPainter();
+            moonView = new MoonView(new MoonView.Host() {
+                public double simTimeSec() { return simTimeSec; }
+                public void goToSimTime(double t) { SolarSystemSimulation.this.goToSimTime(t); }
+                public void goToNow() { goToDate(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC)); }
+                public double timeScale() { return simulationPaused ? 0 : timeScale; }
+                public boolean showText() { return uiPanelsVisible; }
+                public void repaint() { SolarSystemSimulation.this.repaint(); }
+                public Component component() { return SolarSystemSimulation.this; }
+                public MoonSky.EarthPainter earthPainter() { return earth; }
+            });
+        }
+        moonOldScale = timeScale;
+        moonOldPaused = simulationPaused;
+        simulationPaused = false;
+        setTimeScaleAndSync(1);
+        moonViewActive = true;
+        draggingView = false;
+        moonView.open();
+        requestFocusInWindow();
+        repaint();
+    }
+
+    void exitMoonView() {
+        if (!moonViewActive) return;
+        moonViewActive = false;
+        moonView.close();
+        simulationPaused = moonOldPaused;
+        setTimeScaleAndSync(moonOldScale);
+        repaint();
+    }
+
     /** Switch the canvas to the sky as seen from the observer's location. */
     void enterSkyView() {
+        exitMoonView();
         if (earthExplorerActive) exitEarthExplorer();
         skyView();
         skyViewActive = true;
@@ -2056,6 +2139,14 @@ public class SolarSystemSimulation extends JPanel
         if (code == KeyEvent.VK_F7) { recordCinemaKey(); return true; }
         if (code == KeyEvent.VK_F8) { playRecorded(); return true; }
         if (lessonActive() && lessonStudio.handleKey(code)) return true;
+        if (moonViewActive) {
+            if (code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_J) { exitMoonView(); return true; }
+            if (moonView.handleKey(code, keyShift)) return true;
+            if (code != KeyEvent.VK_SPACE && code != KeyEvent.VK_P && code != KeyEvent.VK_H && code != KeyEvent.VK_K) return false;
+        } else if (code == KeyEvent.VK_J && !lessonActive()) {
+            enterMoonView();
+            return true;
+        }
         if (skyViewActive) {
             if (code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_K) { exitSkyView(); return true; }
             if (skyView().handleKey(code)) return true;
@@ -2176,6 +2267,8 @@ public class SolarSystemSimulation extends JPanel
             double proposed = e.getPreciseWheelRotation() < 0 ? timeScale * 2 : timeScale / 2;
             proposed = Math.max(1.0, proposed); // clamp to 1.0 s/s minimum
             setTimeScaleAndSync(proposed);
+        } else if (moonViewActive) {
+            moonView.zoom(e.getPreciseWheelRotation());
         } else if (skyViewActive) {
             skyView().zoom(e.getPreciseWheelRotation());
         } else if (earthExplorerActive) {
@@ -2304,6 +2397,7 @@ public class SolarSystemSimulation extends JPanel
      */
     private void handleClick(int mx, int my) {
         exitSearchModeIfActive();
+        if (moonViewActive) { moonView.click(mx, my); return; }
         if (skyViewActive) { lessonSteer = false; skyView().click(mx, my); return; }
         if (earthExplorerActive) return;   // clicks don't select bodies while exploring Earth
         int cx = getWidth() / 2, cy = getHeight() / 2;
@@ -2410,8 +2504,8 @@ public class SolarSystemSimulation extends JPanel
         cutShot();                               // a click takes the view back from a shot in place
         pressX = e.getX(); pressY = e.getY();
         pressMoved = false;
-        pressOnRuler = handleScaleRulerClick(e.getX(), e.getY(), getHeight());
-        pressOnButton = !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
+        pressOnRuler = !moonViewActive && handleScaleRulerClick(e.getX(), e.getY(), getHeight());
+        pressOnButton = !moonViewActive && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
         draggingView = !pressOnRuler && !pressOnButton;   // otherwise a bare drag orbits the view
         spinYawV = spinPitchV = 0;               // catching a spinning view stops it
         yawGoal = pitchGoal = Double.NaN;
@@ -2434,7 +2528,7 @@ public class SolarSystemSimulation extends JPanel
         missionPlayer.setPointer(e.getX(), e.getY(), false);
         if (click && !pressOnRuler) {
             if (lessonActive() && e.getClickCount() == 2) { lessonStudio.reaim(); }   // back to the step's view
-            else if (!skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
+            else if (!moonViewActive && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
             else handleClick(e.getX(), e.getY());
         }
         updateHoverCursor(e.getX(), e.getY());
@@ -2455,7 +2549,8 @@ public class SolarSystemSimulation extends JPanel
     /** The pointer's shape says what a press there would do: a hand over buttons and bodies. */
     private void updateHoverCursor(int mx, int my) {
         int type = Cursor.DEFAULT_CURSOR;
-        if (!skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(mx, my)) type = Cursor.HAND_CURSOR;
+        if (moonViewActive) { if (moonView.onButton(mx, my)) type = Cursor.HAND_CURSOR; }
+        else if (!skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(mx, my)) type = Cursor.HAND_CURSOR;
         else if (getScaleRulerBounds(getHeight()).contains(mx, my)) type = Cursor.MOVE_CURSOR;
         else if (!skyViewActive && !earthExplorerActive && bodyUnder(mx, my)) type = Cursor.HAND_CURSOR;
         if (getCursor().getType() != type) setCursor(Cursor.getPredefinedCursor(type));
@@ -2492,6 +2587,12 @@ public class SolarSystemSimulation extends JPanel
         if (!pressMoved) {
             pressMoved = true;
             if (pressOnButton) missionPlayer.setPointer(e.getX(), e.getY(), false);   // dragged off: no click
+        }
+        if (moonViewActive) {
+            moonView.drag(e.getX() - lastDragX, e.getY() - lastDragY);
+            lastDragX = e.getX();
+            lastDragY = e.getY();
+            return;
         }
         if (skyViewActive) {
             lessonSteer = false;                 // the user is aiming the sky now
@@ -3097,7 +3198,8 @@ public class SolarSystemSimulation extends JPanel
             synchronized (meterSums) { meterSums[0] = meterSums[1] = meterSums[2] = 0; }
         }
 
-        lastPaint3D = !earthExplorerActive && !skyViewActive;
+        lastPaint3D = !earthExplorerActive && !skyViewActive && !moonViewActive;
+        if (moonViewActive) { moonView.paint(g2, getWidth(), getHeight()); return; }
         // Google-Earth-style surface explorer takes over the whole canvas when active.
         if (earthExplorerActive) { drawEarthExplorer(g2); return; }
         // The planetarium likewise takes over the canvas.
@@ -4371,7 +4473,8 @@ public class SolarSystemSimulation extends JPanel
 
     private String aiContextSnapshotNow() {
         StringBuilder b = new StringBuilder(4096);
-        b.append("Current view: ").append(skyViewActive ? "Sky from Earth (planetarium)"
+        b.append("Current view: ").append(moonViewActive ? "Standing on the Moon, at the Apollo 17 landing site"
+                : skyViewActive ? "Sky from Earth (planetarium)"
                 : earthExplorerActive ? "Earth Explorer (zoomed-in globe)" : "3-D Solar System").append('\n');
         b.append("Simulated date/time (UTC): ").append(simDateString()).append('\n');
         String local = simLocalDateString();
@@ -5196,6 +5299,7 @@ public class SolarSystemSimulation extends JPanel
         SolarEclipse.Path p = SolarEclipse.compute(tNear);
         if (p == null || !ensureEarthExplorerTextures()) return;
         eclPath = p; eclPathFor = tNear;
+        exitMoonView();
         if (skyViewActive) exitSkyView();
         simulationPaused = true;
         goToSimTime(p.tGreatest());
@@ -5218,6 +5322,7 @@ public class SolarSystemSimulation extends JPanel
     }
 
     private void enterEarthExplorer() {
+        exitMoonView();
         if (!ensureEarthExplorerTextures()) return;   // no Earth map on disk: stay in the solar view
         double[] c = earthSubViewerLatLon();
         geLat = c[0];
@@ -8481,6 +8586,7 @@ public class SolarSystemSimulation extends JPanel
             return;
         }
 
+        if (moonViewActive) moonView.tick(dtReal);
         // When paused, sim time (and thus orbits + spin) freezes; the camera and
         // UI animations still use real time below so they stay responsive. A glide moves
         // the clock itself, paused or not.
@@ -8656,7 +8762,7 @@ public class SolarSystemSimulation extends JPanel
     private boolean frameNeedsPaint() {
         long now = System.nanoTime();
         long sig = sceneSignature();
-        boolean live = !simulationPaused || lessonActive() || skyViewActive || earthExplorerActive
+        boolean live = !simulationPaused || lessonActive() || moonViewActive || skyViewActive || earthExplorerActive
                 || missionPlayer.isActive() || now - lastInputNanos < INPUT_GRACE_NS;
         if (live || sig != lastPaintSig || now - lastPaintNanos > IDLE_REPAINT_NS) {
             lastPaintSig = sig;
@@ -9487,6 +9593,7 @@ public class SolarSystemSimulation extends JPanel
         if (missionPlayer.isActive()) missionPlayer.stop();
         if (earthExplorerActive) exitEarthExplorer();
         if (skyViewActive) exitSkyView();
+        exitMoonView();
         cinemaSaved = new Object[]{
             showPlanetOrbits, showLabels, showOnlySelected, shadingEnabled, showAtmosphere, showRings,
             timeScale, simulationPaused, simTimeSec, camX, camY, camZ, currentZoom, targetZoom,
@@ -9853,7 +9960,7 @@ public class SolarSystemSimulation extends JPanel
         if (Math.abs(goalEv - evFixed) < 1e-3) evFixed = goalEv;
         if (Math.abs(goalW - autoWeight) < 1e-3) autoWeight = goalW;
         metering = autoWeight > 0;
-        if (metering && !skyViewActive) {
+        if (metering && !skyViewActive && !moonViewActive) {
             if (liveMeterSkip > 0) liveMeterSkip--;
             else {
                 liveCeiling = Cinematic.AutoExposure.ceiling(meterSums[1], meterSums[2]);
@@ -9910,7 +10017,7 @@ public class SolarSystemSimulation extends JPanel
      */
     void recordCinemaKey() {
         if (cinema != null) return;
-        if (skyViewActive || earthExplorerActive) { flashNotice("Keys are recorded from the 3-D view"); return; }
+        if (skyViewActive || earthExplorerActive || moonViewActive) { flashNotice("Keys are recorded from the 3-D view"); return; }
         String target; double r;
         if (followingMoon && cameraFocusIndex >= 0 && cameraFocusMoon >= 0) {
             target = MOON_NAMES[cameraFocusIndex][cameraFocusMoon]; r = MOON_RADIUS_M[cameraFocusIndex][cameraFocusMoon];

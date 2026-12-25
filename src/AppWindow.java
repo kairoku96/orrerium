@@ -97,6 +97,20 @@ final class AppWindow {
         if (s.getBool("window.maximized", false)) frame.setExtendedState(Frame.MAXIMIZED_BOTH);
     }
 
+    /** Long text for a dialog: it scrolls where the screen is too short for it. */
+    private static JScrollPane scrolling(String text) {
+        JTextArea a = new JTextArea(text);
+        a.setEditable(false);
+        a.setOpaque(false);
+        a.setFont(UIManager.getFont("Label.font"));
+        a.setCaretPosition(0);
+        JScrollPane s = new JScrollPane(a);
+        s.setBorder(BorderFactory.createEmptyBorder());
+        Dimension d = s.getPreferredSize();
+        s.setPreferredSize(new Dimension(d.width + 24, Math.min(d.height, (int) (0.7 * Toolkit.getDefaultToolkit().getScreenSize().height))));
+        return s;
+    }
+
     /**
      * The Cinema menu: play cinematic scripts live (see {@link CinemaMode}), tour the coming
      * events, record a shot from the view (F7 adds a key, F8 plays it) and render scripts.
@@ -485,6 +499,9 @@ final class AppWindow {
         locationItem.addActionListener(_ -> panel.skyView().showLocationDialog());
         viewMenu.add(skyItem);
         viewMenu.add(locationItem);
+        JMenuItem moonItem = new SolarSystemSimulation.KeyHintMenuItem("Stand on the Moon", KeyEvent.VK_J);
+        moonItem.addActionListener(_ -> panel.enterMoonView());
+        viewMenu.add(moonItem);
 
         // Add planet visibility submenu
         viewMenu.addSeparator();
@@ -534,7 +551,7 @@ final class AppWindow {
         controlsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0));
         controlsItem.addActionListener(_ -> JOptionPane.showMessageDialog(
                 frame,
-                """
+                scrolling("""
                         Controls:
                         - Mouse wheel / + -: Fly the camera in/out
                           (nearer a body, it slows as the surface comes up)
@@ -560,6 +577,7 @@ final class AppWindow {
                         - T: True / apparent positions (light-time from Earth)
                         - H: Hide/show all UI (menu, search, sidebar)
                         - K: Sky from Earth (planetarium) on / off
+                        - J: Stand on the Moon on / off
                         - F7: Record the view as a key of a shot
                         - F8: Play the recorded shot in the cinema
 
@@ -586,6 +604,16 @@ final class AppWindow {
                         (In Earth Explorer, V looks up at the sky
                         from the point under the map centre.)
 
+                        Stand on the Moon:
+                        - W A S D: walk   - Shift: faster
+                        - Drag / arrows: look around   - Wheel / + -: zoom
+                        - [ ]: exposure   - E: automatic exposure
+                        - 1: Apollo 17's landing   - 2 to 5: next sunrise,
+                          noon, sunset, midnight   - 6: next eclipse
+                        - , .: an hour back / on
+                          (Shift: a day)   - T: jump to now
+                        - Home: back to the landing site   - Esc / J: leave
+
                         Menu shortcuts:
                         - Ctrl+G: Go to date   - Ctrl+T: Jump to today
                         - Ctrl+E: Next events   - Ctrl+L: Lessons
@@ -597,7 +625,7 @@ final class AppWindow {
                         Use View menu for:
                         - Asteroid Belt
                         - Kuiper Belt
-                        - Frost Lines (H2O and CO2)""",
+                        - Frost Lines (H2O and CO2)"""),
                 "Controls",
                 JOptionPane.INFORMATION_MESSAGE));
         JMenuItem aboutItem = new JMenuItem("About " + APP_NAME);
@@ -629,6 +657,7 @@ final class AppWindow {
             it.addActionListener(_ -> {
                 if (panel.lessonActive()) panel.lessonStudio.exitLesson();
                 if (panel.skyViewActive) panel.exitSkyView();
+                panel.exitMoonView();
                 if (panel.earthExplorerActive) panel.exitEarthExplorer();
                 panel.missionPlayer.start(m);
                 panel.requestFocusInWindow();
