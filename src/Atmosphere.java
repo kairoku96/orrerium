@@ -629,6 +629,7 @@ final class Atmosphere {
         int k0 = (int) Math.floor(Math.max(0, thetaLo) / FAN_STEP);
         int k1 = (int) Math.ceil(Math.min(Math.PI, thetaHi) / FAN_STEP);
         if (k1 <= k0) k1 = k0 + 1;
+        if (ready != null) prefetchFan(thetaLo, k0, k1, aq, pq, quality);
         Fan f = lastFan;
         if (f != null && f.k0 == k0 && f.s.length == k1 - k0 + 1 && f.s[0].sunAlpha == aq && f.s[0].pixel == pq
                 && f.s[0].quality == quality) return f;
@@ -658,6 +659,28 @@ final class Atmosphere {
             }
         lastFan = new Fan(s, k0, FAN_STEP);
         return lastFan;
+    }
+
+    /** The last live view's lowest scattering angle, to tell which way the angles drift. */
+    private double fanTheta = Double.NaN;
+
+    /**
+     * Build the grid table a drifting view needs next before it needs it. With the clock at a day
+     * a second the Sun moves a degree a second, so every couple of seconds the view's angles
+     * reach one table further; built in that frame, it held the frame up for some 50 ms.
+     */
+    private void prefetchFan(double theta, int k0, int k1, double aq, double pq, int quality) {
+        double d = theta - fanTheta;
+        fanTheta = theta;
+        if (!(Math.abs(d) > 0) || fanJob != null && !fanJob.isDone()) return;
+        int k = d > 0 ? k1 + 1 : k0 - 1;
+        if (k < 0 || k * FAN_STEP > Math.PI + FAN_STEP) return;
+        Key key = new Key(-Math.cos(k * FAN_STEP), aq, pq, quality);
+        if (fanTables.containsKey(key)) return;
+        fanJob = FAN_BUILD.submit(() -> {
+            Slice t = build(key.lz(), key.sunAlpha(), key.pixel(), key.quality());
+            synchronized (this) { keepFanTable(key, t); }
+        });
     }
 
     /** Keep a built fan table, dropping the least recently used beyond 160. */

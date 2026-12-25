@@ -102,10 +102,14 @@ underlined letter opens a menu.
 
 The packaged app is self-contained: it carries its own trimmed Java runtime, JOGL with its
 natives, FlatLaf and the `assets/` folder, so nothing else needs installing (Python is still
-only needed for the coding lesson's cells). Builds come from the **Packages** workflow on
-GitHub: open a run (Actions → Packages, or a pull request's *Checks*) and download from
-*Artifacts*: `orrerium-macos-ARM64` (Apple Silicon), `orrerium-macos-X64` (Intel Mac) or
-`orrerium-windows-x64`. Or build them yourself (below).
+only needed for the coding lesson's cells). Download it from the
+[newest release](https://github.com/kairoku96/orrerium/releases/latest), or build it yourself (below).
+
+**Updates.** From version 1.2.0 on, the app updates itself. Once a day at most it asks GitHub for a
+newer version, downloads it in the background and checks its SHA-256, then offers *Restart now* or
+*Later* (it goes in when you close the app). Lessons and cinematics are never interrupted. **Help**
+has *What's new*, *Check for updates* and the switch *Update automatically*. Versions before 1.2.0
+have no updater: install the newest release over them once.
 
 ### Windows
 
@@ -169,6 +173,29 @@ platform. The GitHub workflow (`.github/workflows/package.yml`) builds all three
 Intel Mac, Windows x64) on a manual run, on `v*` tags (the tag sets the version), and on pull
 requests that touch the packaging.
 
+### Publishing a new version
+
+`CHANGELOG.md` has an *Unreleased* section: add a line there, in plain words, with each change users
+will notice. To publish the current commit:
+
+```powershell
+.\publish.ps1 minor -DryRun
+.\publish.ps1 minor
+```
+
+`patch`, `minor` or `major` picks the next version number; `-DryRun` runs the checks and shows the
+result without changing anything. The script stops on uncommitted changes, runs the tests, turns
+*Unreleased* into the new version (drafting it from the commit messages if it is empty) and opens it
+for editing. Once you confirm, it commits, tags `v<version>` and pushes both to `master`. The Packages
+workflow then builds every installer, updates an older build to the new one on Windows and macOS as a
+test, and only if all of that passes makes the release public, with the changelog as its notes.
+Installed copies find it within a day.
+
+Updates only go forward: to undo a bad release, publish a higher version. Whoever can push a tag to
+the repository can update every copy, so keep two-factor authentication on for the GitHub account.
+
+`scripts/test_update.sh` runs the update test on your own computer, after `./package.sh`.
+
 ### Signing and notarization (optional)
 
 Without these the app gets an ad-hoc signature and Gatekeeper's first-launch prompt above.
@@ -201,9 +228,9 @@ Open **Education → Lessons...** (or pick a lesson directly from the Education 
 The lessons come in **course bundles**: pick **AST101** (*Exploring the Solar System*) or **AST221**
 (*Astrophysics I*) at the top of the lesson list, or from the course submenus of the Education menu. A
 bundle has its own lessons in its own order, and keeps only the steps that match that course's slides.
-AST101 uses ten of the lessons, without the steps that need RA/Dec, magnitudes, solid angle or
-integrals; `docs/LESSON_PLAN_AST101.md` maps it to the AST101 slides and lists the topics still without
-a lesson. The app remembers the last course you picked.
+AST101 has fifteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
+integrals; `docs/LESSON_PLAN_AST101.md` maps them to the AST101 slides and lists the topics still without
+a lesson. The app opens on AST101 the first time and then remembers the last course you picked.
 Lessons run on the live simulation. A lesson panel docks on the right, and each
 step reconfigures the real solar system to demonstrate its idea: it shows only the
 bodies it needs, sets the clock (and sometimes the date), flies the camera there,
@@ -219,6 +246,18 @@ also has an **Ask the tutor about this step** link. The app remembers whether yo
 each check right the first time, on your latest run through its lesson, and the lesson
 list shows the counts. **Esc** or **← Lessons** restores the simulation
 exactly as you left it: visibility, date, time speed and camera.
+
+The AST101 lessons use a simpler, guided layout: each step asks a question, has you predict the
+answer and then plays it, gives you one thing to try, and ends in one key idea, with the longer
+explanation and the maths folded away. Planets are drawn far too big where you couldn't see them
+otherwise, and a caption says so; orbits and distances stay to scale.
+
+AST101 also has tools to study with. Each lesson in the list says what you will be able to do after it, and
+ends in a **Recap**: its key ideas beside pictures of the scenes you saw, how your checks went, and its new
+words. Underlined words in a step open their meaning when you click them, and the **Glossary** lists them all,
+with a search and a link to the step that explains each one. **Practise what I missed** brings back every
+question you got wrong at the first try, and **Exam review** asks ten mixed questions from ten lessons, some of
+them on the checks and some only asked here, then links each one you missed to the step to go over.
 
 The AST221 bundle's twelve lessons follow the first half of a first astrophysics course (UTM's AST221,
 Days 2–8, plus its first Python project and a rehearsal of its Titan final project); `docs/LESSON_PLAN.md` maps each
@@ -255,7 +294,8 @@ files (`*Lesson.java`) are in `LessonKit.java`.
 
 Developer flags: `-Dsss.course=AST101` picks the course bundle (default AST221) for the flags below; `-Dsss.lesson=N` starts lesson N of it at start-up (0 = just open the lesson list);
 `-Dsss.lessonshot=<dir>` renders every step of every lesson to PNGs head-less and exits
-(add `-Dsss.lessonshot.only=3,5` for just those lessons, `-Dsss.lessonshot.solve=true` to fill and run each code cell first, and `-Dsss.lessonshot.wrong=true` to also shoot each check just after a wrong answer);
+(add `-Dsss.lessonshot.only=3,5` for just those lessons, `-Dsss.lessonshot.solve=true` to fill and run each code cell first, `-Dsss.lessonshot.steps=1,2` for just those steps, `-Dsss.lessonshot.wrong=true` to also shoot each check just after a wrong answer, and `-Dsss.lessonshot.predict=true` each prediction after a wrong and a right pick;
+`-Dsss.lessonshot.study=pages`, `exam` or `checks` renders the study pages, the exam questions, or the checks run as practice instead);
 `-Dsss.missionshot=<dir>[,id…]` renders every timeline event of the missions (e.g.
 `out/m,apollo11`) head-less and exits.
 
@@ -1019,6 +1059,17 @@ the view's axis is drawn along each pixel's own ray.
 - Stars: **Yale Bright Star Catalogue, 5th revised ed.** (Hoffleit & Warren 1991),
   CDS catalogue V/50 — `assets/sky/bsc5.csv`; **Tycho-2** (Høg et al. 2000, *A&A* 355, L27;
   CDS I/259) — `assets/sky/stars.bin.gz`.
+- Star distances: [AT-HYG 3.2](https://github.com/astronexus/ATHYG-Database) by David Nash, from Gaia DR3
+  and Hipparcos, CC BY-SA 4.0 — `assets/sky/star_distances.bin.gz`, adapted by
+  `scripts/build_star_distances.py` under the same licence (`assets/sky/LICENSE-AT-HYG.txt`).
+- Planets of other stars, and their stars' sizes and temperatures: the
+  [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/) (Planetary Systems Composite
+  Parameters, doi 10.26133/NEA13) — `assets/sky/planets.csv`, by `scripts/build_planet_systems.py`.
+  This research has made use of the NASA Exoplanet Archive, which is operated by the California
+  Institute of Technology, under contract with the National Aeronautics and Space Administration
+  under the Exoplanet Exploration Program.
+- Sizes of well-known stars: the papers named in `assets/sky/star_sizes.csv`. Others are worked out
+  from brightness and colour (Boyajian et al. 2014, *AJ* 147, 47; see `StarSpace.radius`).
 - Milky Way: NASA Scientific Visualization Studio 4851, "Deep Star Maps 2020", from ESA's
   Gaia DR2 (ESA/Gaia/DPAC) — `assets/sky/milkyway_gaia.jpg`, built with the fainter Tycho-2
   stars by `scripts/build_sky_assets.py`.
@@ -1062,6 +1113,8 @@ src/Astro.java                   time scales (ΔT), precession, nutation, sidere
 src/StarCatalog.java             Yale Bright Star Catalogue, constellations, Milky Way map
 src/SkyView.java                 Sky from Earth: the planetarium view
 src/LessonStudio.java            lessons: docked panel, 3-D stage, software 3-D renderer
+src/StudyGuide.java              AST101's goals, glossary and choice of exam questions
+src/StudyPages.java              the recap, glossary and review-result pages
 src/PythonKernel.java            the Python process behind lesson code cells (harness, checks, JSON)
 src/CodeCell.java                one fill-in-the-blank Python cell of a lesson step
 src/GLSphereRenderer.java        GPU renderer for the 3-D view's bodies (high-range buffer, one pass a frame)
@@ -1082,9 +1135,14 @@ assets/icon/orrerium.png         that render at 1024 px (the .icns and window ic
 libs/                            bundled FlatLaf look-and-feel
 build.gradle / settings.gradle   Gradle build (./gradlew run)
 run.ps1                          Windows build + launch script
+CHANGELOG.md                     what changed in each version (release notes, What's new window)
+publish.ps1                      publish the current commit as a new version
+src/Updater.java, UpdateBar.java the app's self-update and its strip above the view
+scripts/release_files.sh         the update manifest and notes of a release (used by CI)
+scripts/test_update.sh           updates a real packaged app, as a test
 package.sh                       app packaging: macOS .app + .dmg, Windows .exe + .zip (jlink + jpackage)
 packaging/                       macOS signing entitlements; optional macos/Orrerium.icns, windows/Orrerium.ico overrides
-.github/workflows/package.yml    CI: builds the .dmg files and the Windows installer + zip
+.github/workflows/package.yml    CI: builds the .dmg files and the Windows installer + zip, and releases them on a tag
 ```
 
 ## License

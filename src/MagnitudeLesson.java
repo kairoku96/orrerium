@@ -174,6 +174,305 @@ final class MagnitudeLesson extends LessonKit {
         g.drawString("an A star's spectrum: the Balmer lines", (float) sx0, (float) (sy + sh + 11));
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step atomStep, printStep, strongStep;
+
+    /** Hydrogen's visible lines (nm): jumps from level 2 up to 3, 4, 5 and 6. */
+    static final double[] BALMER = {656.3, 486.1, 434.0, 410.2};
+    static final String[] LIGHT = {"Red (656 nm)", "Orange (600 nm)", "Green (530 nm)", "Blue-green (486 nm)", "Blue (460 nm)", "Violet (434 nm)"};
+    static final double[] LIGHT_NM = {656.3, 600, 530, 486.1, 460, 434};
+    /** The atom, drawn in empty space well away from the Sun (AU), and its camera. */
+    static final double[] ATOM = {0, 6, 2};
+    static final double[] ATOM_CAM = {ATOM[0] * AU, ATOM[1] * AU, 0.62 * AU, 48, 180, ATOM[2] * AU};
+    static final double[] SHELL = {0, 0.09, 0.19, 0.29, 0.39, 0.48};
+    int light = 2, sent = 2;
+    double photonT = 0, spin;                  // seconds since the photon set out; the electron's angle
+    final boolean[] taken = new boolean[LIGHT.length];
+    double starT = 5800, starTo = 5800;
+    int element;
+    static final String[] ELEMENTS = {"Hydrogen", "Helium", "Sodium", "Calcium"};
+    /** Each element's main visible lines (nm). */
+    static final double[][] ELEMENT_NM = {BALMER, {447.1, 471.3, 492.2, 501.6, 587.6, 667.8}, {589.0, 589.6}, {393.4, 396.8, 422.7}};
+
+    static int jump(int k) { return LIGHT_NM[k] == 656.3 ? 3 : LIGHT_NM[k] == 486.1 ? 4 : LIGHT_NM[k] == 434 ? 5 : 0; }
+    void send(int k) { light = sent = k; photonT = 0; }
+
+    void tick(double dt) {
+        photonT += dt; spin += dt;
+        if (photonT > 1.35 && jump(sent) > 0) taken[sent] = true;
+        if (photonT > 5) photonT = 0;
+        if (Math.abs(starT - starTo) > 1) starT = LessonStudio.ease(starT, starTo, dt, 2);
+        else starT = starTo;
+    }
+
+    /** A packet of light centred at p, travelling along u, waving along w. */
+    static void photon(LessonStudio.R3 r, double[] p, double[] u, double[] w, double nm, double fade) {
+        int n = 60;
+        double[][] q = new double[n + 1][];
+        double wl = 0.032 * nm / 550;
+        for (int i = 0; i <= n; i++) {
+            double x = (i / (double) n - 0.5) * 0.24, a = 0.035 * Math.exp(-sq(x / 0.065));
+            q[i] = add(p, add(scaleV(u, x), scaleV(w, a * Math.sin(2 * Math.PI * x / wl))));
+        }
+        r.polyline(q, false, alpha(wave(nm).brighter(), (int) (255 * clamp(fade, 0, 1))), 3.2f, false);
+    }
+
+    /** Hydrogen: a proton, the levels its electron may use, and the light being sent through it. */
+    void atom(LessonStudio.R3 r, boolean told) {
+        int up = jump(sent);
+        boolean raised = up > 0 && photonT > 1.35 && photonT < 3.2;
+        for (int n = 1; n <= 5; n++) {
+            double[][] ring = new double[120][];
+            for (int i = 0; i < 120; i++) ring[i] = add(ATOM, v(SHELL[n] * Math.cos(2 * Math.PI * i / 120), SHELL[n] * Math.sin(2 * Math.PI * i / 120), 0));
+            boolean on = n == (raised ? up : 2);
+            r.polyline(ring, true, on ? new Color(150, 210, 255, 240) : new Color(150, 180, 220, 95), on ? 2.6f : 1.4f, false);
+            r.label(add(ATOM, v(0, SHELL[n], 0)), "level " + n, on ? new Color(170, 220, 255) : DIM, 12.5f, 0, 0);
+        }
+        Color proton = new Color(255, 120, 100);
+        r.glow(ATOM, 0.05, alpha(proton, 120), 0.2);
+        r.sphere(ATOM, 0.022, 12, 24, (nx, ny, nz, mu) -> LessonStudio.scale(proton, 0.5 + 0.5 * mu));
+        double q = raised ? SHELL[2] + (SHELL[up] - SHELL[2]) * clamp((photonT - 1.35) / 0.25, 0, 1)
+                 : up > 0 && photonT >= 3.2 && photonT < 3.45 ? SHELL[up] + (SHELL[2] - SHELL[up]) * (photonT - 3.2) / 0.25 : SHELL[2];
+        double a = Math.PI + 0.35 * Math.sin(spin * 0.9);
+        double[] e = add(ATOM, v(q * Math.cos(a), q * Math.sin(a), 0));
+        Color el = new Color(120, 200, 255);
+        r.glow(e, 0.05, alpha(el, 170), -0.05);
+        r.dot(e, 8, el, -0.1);
+        r.label(e, "electron", el, 14f, 0, 26);
+        double[] u = v(1, 0, 0), w = v(0, 0, 1);
+        double x = -1.05 + 0.65 * photonT;
+        if (up == 0 || photonT < 1.35) {
+            double fade = up == 0 ? 1 : clamp((1.35 - photonT) / 0.12, 0, 1);
+            if (x < 1.3) photon(r, add(ATOM, v(x, 0.3 * SHELL[1] * (up == 0 ? 1 : 0), 0)), u, w, LIGHT_NM[sent], fade);
+        } else if (photonT > 3.3) {                                    // given back, in some other direction
+            double[] d = norm(v(0.35, -0.9, 0.2));
+            photon(r, add(e, scaleV(d, 0.12 + 0.65 * (photonT - 3.3))), d, norm(cross(d, w)), LIGHT_NM[sent], 1);
+        }
+    }
+
+    /** The share of a gas's hydrogen atoms whose electron sits in level 2 (Boltzmann and Saha, electron pressure 20 Pa), × its highest value. */
+    static double hydrogenStrength(double T) { return secondLevel(T) / secondLevel(9900); }
+    static double secondLevel(double T) {
+        double kT = 8.617333e-5 * T, n21 = 4 * Math.exp(-10.2 / kT);
+        double sahaP = 2 * K_B * T / 20 * 0.5 * Math.pow(2 * Math.PI * 9.1093837e-31 * K_B * T / (H_PL * H_PL), 1.5) * Math.exp(-13.598 / kT);
+        return n21 / (1 + n21) / (1 + sahaP);
+    }
+
+    static void caption(Graphics2D g, double x, double y, String s, Color c) {
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+        g.setColor(c);
+        g.drawString(s, (float) x, (float) y);
+    }
+
+    /** The star's spectrum above an element's glow in the lab, so matching lines line up. */
+    void matchInset(Graphics2D g, Rectangle b, boolean told) {
+        double x = b.x + 6, w = b.width - 12, h = (b.height - 62) / 2.0;
+        caption(g, x, b.y + 14, "the star's light", SUN_C);
+        spectrum(g, new Rectangle2D.Double(x, b.y + 20, w, h), BALMER, new double[]{0.95, 0.95, 0.95, 0.95});
+        double y = b.y + 20 + h;
+        caption(g, x + w * 0.36, y + 34, "hot " + ELEMENTS[element].toLowerCase() + " in a lab", ACCENT);
+        glowLines(g, new Rectangle2D.Double(x, y + 40, w, h), ELEMENT_NM[element]);
+        if (told && element == 0) {
+            g.setColor(new Color(255, 255, 255, 170));
+            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{3f, 3f}, 0f));
+            for (double nm : BALMER) { double q = x + w * (nm - 390) / 310; g.draw(new Line2D.Double(q, y + 2, q, y + 38)); }
+        }
+    }
+
+    void ball(LessonStudio.R3 r, double T) {
+        Color col = starColor(T);
+        r.glow(ATOM, 0.46, alpha(col, 120), 0.5);
+        r.sphere(ATOM, 0.24, 36, 72, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        Runnable space = () -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); };
+        atomStep = step("How does an atom take light away?", """
+                This is a **hydrogen atom**. Its electron can only be on one of these levels, like steps on a
+                staircase. It can't stop in between. A packet of light is flying toward it.
+                """)
+                .was("Where absorption lines come from")
+                .predict("Light of every colour passes through hydrogen gas. Which colours get absorbed?", 1,
+                        "Only a few exact colours. Each has just the right energy to lift the electron from one level to another.",
+                        () -> send(0),
+                        "All of them", "Only a few exact colours", "None of them")
+                .tryIt("Send each colour at the atom. Which **three** make the electron jump?")
+                .key("An atom absorbs only the exact colours that lift its electron to a higher level. Those colours go missing from the light.")
+                .more("""
+                        Each colour of light carries a different amount of energy. Violet carries the most and red the
+                        least.
+
+                        If the energy is not exactly right, the light passes straight through.
+
+                        The electron soon drops back and gives the light out again, but in some other direction. So
+                        that colour is still missing from the beam coming toward us. It leaves a dark line, called an
+                        {k:absorption line}.
+                        """)
+                .maths("""
+                        The energy of level n in hydrogen is
+
+                        $ E = −13.6 eV / n²
+
+                        From level 2 (−3.40 eV) to level 3 (−1.51 eV) takes **1.89 eV**. Light with that energy has a
+                        wavelength of 1240 / 1.89 = **656 nm**, which is red.
+                        """)
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); java.util.Arrays.fill(taken, false); send(2); })
+                .controls(c -> c.choices("Send a packet of light", LIGHT, () -> light, this::send))
+                .scene((r, hud, t) -> {
+                    atom(r, !atomStep.predict.open());
+                    int up = jump(sent);
+                    hud.title(LIGHT[sent], wave(LIGHT_NM[sent]));
+                    hud.row("what happens", photonT < 1.35 ? "on its way..." : up > 0 ? "absorbed!" : "passes through", photonT < 1.35 ? INK : up > 0 ? GREEN : INK);
+                    if (up > 0 && photonT >= 1.35) hud.row("the electron", "jumps from level 2 to " + up);
+                    hud.inset("Light that gets through", 300, 74, (g, b) -> {
+                        double[] nm = new double[LIGHT.length], d = new double[LIGHT.length];
+                        for (int i = 0; i < nm.length; i++) { nm[i] = LIGHT_NM[i]; d[i] = taken[i] ? 0.97 : 0; }
+                        spectrum(g, new Rectangle2D.Double(b.x + 4, b.y + 6, b.width - 8, b.height - 14), nm, d);
+                    });
+                    hud.note("Not to scale. This is a simple model: real electrons are spread out, not tiny balls.");
+                });
+
+        printStep = step("How do we know what stars are made of?", """
+                This is what we get when we spread a star's light into a rainbow. There are **dark lines** in it.
+                Below it are the colours that one element gives off in a lab.
+                """)
+                .predict("Which element made the dark lines in this star's light?", 1,
+                        "Hydrogen. Its bright lines sit at exactly the same colours as the star's dark lines.",
+                        () -> element = 0,
+                        "Helium", "Hydrogen", "Sodium")
+                .tryIt("Compare each element with the star. Which one lines up?")
+                .key("Every element has its own pattern of lines, like a **fingerprint**. Matching the patterns tells us what a star is made of.")
+                .more("""
+                        A star's hot surface gives off every colour. The thinner gas above it takes out the colours
+                        that match its atoms, and that leaves the dark lines.
+
+                        Helium was found this way. In 1868 astronomers saw a line in sunlight that matched nothing on
+                        Earth, so they named it after _helios_, the Greek word for the Sun.
+
+                        This star is like **Vega**, one of the brightest stars of summer.
+                        """)
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); element = 1; starT = starTo = 9600; })
+                .controls(c -> c.choices("Compare with", ELEMENTS, () -> element, k -> element = k))
+                .scene((r, hud, t) -> {
+                    ball(r, 9600);
+                    r.labelBelow(ATOM, 0.24, "a white star", starColor(9600), 14f);
+                    boolean told = !printStep.predict.open();
+                    hud.title("Compared with " + ELEMENTS[element].toLowerCase(), ACCENT);
+                    hud.row("do the lines match?", told ? element == 0 ? "yes, every one" : "no" : "?", element == 0 ? GREEN : PERI_C);
+                    hud.inset("Match the lines", 400, 220, (g, b) -> matchInset(g, b, told));
+                });
+
+        strongStep = step("Which stars show hydrogen best?", """
+                Almost all stars are made mostly of hydrogen. But the dark hydrogen lines are strong in some
+                stars and weak in others. It depends on how **hot** the star is.
+                """)
+                .predict("Which star has the strongest hydrogen lines?", 1,
+                        "The one in the middle. Too cool, and few electrons are on level 2. Too hot, and they are knocked right off the atoms.",
+                        () -> starTo = 9900,
+                        "A cool star, 3,500 K", "A white star, 10,000 K", "A very hot star, 30,000 K")
+                .tryIt("Slide the temperature slowly from cool to hot. Where are the dark lines strongest?")
+                .key("Lines tell us a star's **temperature** as well as what it is made of. Hydrogen lines are strongest near 10,000 K.")
+                .more("""
+                        These visible lines are made by atoms whose electron is already on level 2.
+
+                        Astronomers sort stars by their lines into types, from hot to cool: **O B A F G K M**. The Sun is
+                        type G and Vega is type A. Cecilia Payne worked out in 1925 that the types are really
+                        temperatures, and that stars are mostly hydrogen.
+                        """)
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); starT = starTo = 4000; })
+                .controls(c -> c.slider("Star's temperature", Math.log(3500), Math.log(30000), () -> Math.log(starT), x -> starT = starTo = Math.exp(x), x -> String.format("%,.0f K", Math.exp(x))))
+                .scene((r, hud, t) -> {
+                    ball(r, starT);
+                    r.labelBelow(ATOM, 0.24, String.format("%,.0f K", starT), starColor(starT), 15f);
+                    double q = hydrogenStrength(starT);
+                    double seen = clamp(1 - Math.exp(-3.2 * Math.pow(q, 0.45)), 0, 1);          // strong lines saturate
+                    boolean told = !strongStep.predict.open();
+                    hud.title("A star's hydrogen lines", starColor(starT));
+                    hud.row("temperature", String.format("%,.0f K", starT));
+                    if (told) hud.row("hydrogen lines", seen > 0.9 ? "very strong" : seen > 0.6 ? "strong" : seen > 0.25 ? "weak" : "hardly any", SUN_C);
+                    if (told) hud.inset("This star's hydrogen lines", 340, 74, (g, b) ->
+                        spectrum(g, new Rectangle2D.Double(b.x + 4, b.y + 6, b.width - 8, b.height - 14), BALMER, new double[]{seen, seen * 0.95, seen * 0.9, seen * 0.85}));
+                    hud.note("Only hydrogen's lines are shown. Real stars have lines from many other elements too.");
+                });
+
+        ast101(s, atomStep, printStep, strongStep,
+                step("Check: why only certain colours?", """
+                        Starlight passes through a cloud of hydrogen. A few thin dark lines appear in its rainbow. All
+                        the other colours get through.
+                        """)
+                .reviews("How does an atom take light away?")
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); send(1); })
+                .quiz("Why does hydrogen absorb only certain colours?", 1,
+                      "Its electron can only be on certain levels. Light is absorbed only if it has exactly the energy for a jump between two of them.",
+                      "Hydrogen is red, so it blocks other colours", "Its electron can only jump between fixed levels", "The star doesn't make those colours")
+                .why("Cool hydrogen gas is clear. It lets nearly every colour through.",
+                     null,
+                     "The star makes every colour. The gas takes a few of them out.")
+                .scene((r, hud, t) -> atom(r, true)),
+
+                step("Check: a fingerprint", """
+                        Here is another star's light, above the light from hot hydrogen in a lab.
+                        """)
+                .reviews("How do we know what stars are made of?")
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); element = 0; })
+                .quiz("What does this tell you about the star?", 0,
+                      "Its dark lines are at exactly hydrogen's colours, so there is hydrogen in the star's outer layers.",
+                      "It contains hydrogen", "It is exactly as hot as the lab gas", "It is wrapped in dust")
+                .why(null,
+                     "The pattern's **position** tells us which element it is. Temperature changes how strong the lines are.",
+                     "Dust dims all colours smoothly. It doesn't make thin lines.")
+                .scene((r, hud, t) -> { ball(r, 8000); hud.inset("Match the lines", 400, 220, (g, b) -> matchInset(g, b, true)); }),
+
+                step("Check: the strongest hydrogen lines", """
+                        Think about what happens to hydrogen's electrons in cool stars and in very hot stars.
+                        """)
+                .reviews("Which stars show hydrogen best?")
+                .unit(AU)
+                .cam(() -> ATOM_CAM)
+                .enter(() -> { space.run(); starT = starTo = 9900; })
+                .quiz("Which star shows the strongest hydrogen lines?", 2,
+                      "Near 10,000 K the most atoms have their electron on level 2, ready to absorb visible light.",
+                      "A red star, 3,000 K", "The Sun, 5,800 K", "A white star, 10,000 K", "A blue star, 40,000 K")
+                .why("In a cool star almost every electron is on level 1. Visible light can't lift it from there.",
+                     "The Sun has hydrogen lines, but they get stronger in hotter stars.",
+                     null,
+                     "In a star this hot, most electrons have been knocked off their atoms.")
+                .scene((r, hud, t) -> {
+                    double[] T = {3000, 5800, 10000, 40000};
+                    String[] n = {"3,000 K", "5,800 K", "10,000 K", "40,000 K"};
+                    for (int i = 0; i < 4; i++) {
+                        double[] p = add(ATOM, v(0.55 - 0.37 * i, 0, 0));
+                        Color col = starColor(T[i]);
+                        r.glow(p, 0.2, alpha(col, 110), 0.5);
+                        r.sphere(p, 0.11, 24, 48, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+                        r.labelBelow(p, 0.11, n[i], col, 14f);
+                    }
+                }));
+
+        ast101(s, strongStep.exam("The Sun's weak lines", """
+                        Vega, a white star, has very strong hydrogen lines. The Sun's hydrogen lines are much weaker. Yet
+                        both stars are made mostly of hydrogen.
+                        """, () -> starT = starTo = 5800, () -> starTo = 9900)
+                .quiz("Why are the Sun's hydrogen lines weaker?", 1,
+                      "The Sun is cooler, so fewer of its atoms have their electron on level 2, ready to absorb visible light. Warm it to Vega's temperature and the lines grow strong.",
+                      "The Sun has hardly any hydrogen", "The Sun is cooler than Vega", "The Sun is closer to us", "The Sun is hotter than Vega")
+                .why("Both are mostly hydrogen. What else decides how strong the lines are?",
+                     null,
+                     "Distance makes a star look fainter, but it doesn't change its pattern of lines.",
+                     "Compare their colours: the Sun is yellow-white and Vega is blue-white. Which one is hotter?"));
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
 
@@ -427,88 +726,6 @@ final class MagnitudeLesson extends LessonKit {
                 }));
 
         // AST101 checks on the one step it keeps; the AST221 checks below need magnitudes.
-        s.add(step("Check: why only certain colours?", """
-                Starlight passing through hydrogen gas comes out with a few thin dark lines: a few
-                exact colours are missing, and every other colour gets through.
-                """)
-                .reviews("Where absorption lines come from")
-                .only("AST101")
-                .sky(() -> new double[]{285, 55, 120})
-                .enter(() -> {
-                    utm(); host.goToUTC(2026, 9, 22, 1, 0); host.setTime(0);
-                    host.skyLayers(false, false, true, true);
-                })
-                .quiz("Why does hydrogen absorb only certain colours?", 2,
-                      "Hydrogen's electron can only sit at certain energy levels. A photon is absorbed only if its "
-                    + "energy exactly matches a jump between two levels, and a photon's energy sets its colour, so only "
-                    + "those few colours are taken out.",
-                      "Hydrogen gas is red, so it blocks the other colours",
-                      "Dust between the stars blocks those colours",
-                      "Its electron can only jump between fixed energy levels",
-                      "The star doesn't make light at those colours")
-                .why("Cool hydrogen gas is clear. It takes out only a few thin lines, and every other colour, red included, gets through.",
-                     "Dust dims and reddens starlight smoothly across all colours. It can't cut out a few exact colours.",
-                     null,
-                     "The star's hot surface makes light at every colour. The lines are taken out by the gas the light passes through.")
-                .scene((r, hud, t) -> hud.inset("Energy levels of hydrogen", 270, 300, MagnitudeLesson::bohrInset)));
-
-        s.add(step("Check: a fingerprint", """
-                In the lab, hot hydrogen gas glows at exactly **656 nm** (red) and **486 nm**
-                (blue-green). A star's spectrum shows dark lines at exactly **656 nm** and
-                **486 nm**.
-                """)
-                .reviews("Where absorption lines come from")
-                .only("AST101")
-                .sky(() -> new double[]{285, 55, 120})
-                .enter(() -> {
-                    utm(); host.goToUTC(2026, 9, 22, 1, 0); host.setTime(0);
-                    host.skyLayers(false, false, true, true);
-                })
-                .quiz("What does this tell you about the star?", 0,
-                      "An element absorbs the same colours it gives off when hot, the jumps between its energy levels. "
-                    + "Every element has its own set, like a fingerprint, so lines at hydrogen's wavelengths mean there "
-                    + "is hydrogen in the star's outer layers. This is how we know what stars are made of without "
-                    + "visiting them.",
-                      "The star's outer layers contain hydrogen", "The star is moving toward us",
-                      "The star is exactly as hot as the lab gas", "The star is surrounded by a cloud of dust")
-                .why(null,
-                     "Motion toward us would shift the lines to shorter wavelengths (a blueshift). These sit at exactly the lab wavelengths.",
-                     "The wavelengths tell you which element is there, not how hot it is: hydrogen's lines sit at the same wavelengths at any temperature; only their strength changes.",
-                     "Dust dims starlight smoothly across all colours; it doesn't leave thin lines at hydrogen's exact wavelengths.")
-                .scene((r, hud, t) -> {
-                    hud.title("Two spectra", ACCENT);
-                    hud.row("hot hydrogen in the lab", "bright lines at 656 nm and 486 nm");
-                    hud.row("the star", "dark lines at 656 nm and 486 nm", SUN_C);
-                }));
-
-        s.add(step("Check: the strongest hydrogen lines", """
-                Four stars, from cool to hot. Remember that a star's temperature decides which
-                jumps its hydrogen atoms can make.
-                """)
-                .reviews("Where absorption lines come from")
-                .only("AST101")
-                .sky(() -> new double[]{285, 55, 120})
-                .enter(() -> {
-                    utm(); host.goToUTC(2026, 9, 22, 1, 0); host.setTime(0);
-                    host.skyLayers(false, false, true, true);
-                })
-                .quiz("Which star shows the strongest hydrogen lines?", 2,
-                      "Visible hydrogen lines come from atoms whose electron sits in the second level. A cool star has "
-                    + "few atoms lifted that high; a very hot star strips the electron off altogether. In between, near "
-                    + "10,000 K (A stars like Vega), the most atoms sit in the second level, so the lines are strongest.",
-                      "A cool red star, 3,000 K", "The Sun, 5,800 K", "Vega, about 10,000 K", "A blue O star, 40,000 K")
-                .why("At 3,000 K hardly any hydrogen atoms have their electron lifted to the second level, and visible hydrogen lines need atoms that start there.",
-                     "The Sun's hydrogen lines are there but not the strongest: at 5,800 K only a small share of atoms have their electron in the second level. What happens at higher temperatures?",
-                     null,
-                     "At 40,000 K almost all the hydrogen is ionized: the electron has been stripped off, so few atoms are left to absorb.")
-                .scene((r, hud, t) -> {
-                    hud.title("Four stars", ACCENT);
-                    hud.row("cool red M star", "3,000 K", new Color(255, 190, 120));
-                    hud.row("the Sun (G)", "5,800 K", new Color(255, 236, 200));
-                    hud.row("Vega (A)", "about 10,000 K", new Color(230, 236, 255));
-                    hud.row("blue O star", "40,000 K", new Color(170, 190, 255));
-                }));
-
         s.add(step("Check: a bolometric magnitude", """
                 A star has a bolometric flux of **2.5 × 10⁻⁹ W/m²** at Earth. Vega's bolometric flux is
                 f₀ = **2.518 × 10⁻⁸ W/m²**.
@@ -571,6 +788,7 @@ final class MagnitudeLesson extends LessonKit {
                      "V is an apparent magnitude: ten times farther away, 100 times less flux reaches us, and the star looks fainter.")
                 .scene((r, hud, t) -> r.label(host.skyEnu("Rigel"), "Rigel", starColor(tFromBv(-0.03)), 12.5f, 0, -18)));
 
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "How Bright?",
                 "Magnitudes, colours and spectral types",
                 LessonStudio.SHOW_BEYOND_SLIDES
@@ -578,7 +796,7 @@ final class MagnitudeLesson extends LessonKit {
                     + "opposition, move the Sun to 10 parsecs, and sort the naked-eye stars into OBAFGKM."
                     : "Read magnitudes off the real winter sky, pin the scale on Vega, move the Sun to 10 "
                     + "parsecs, and sort the naked-eye stars into OBAFGKM.",
-                new Color(190, 160, 255), s, _ -> { });
+                new Color(190, 160, 255), s, this::tick);
     }
 
     static String fmtDist(double pc) {

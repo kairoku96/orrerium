@@ -97,139 +97,245 @@ final class KirkwoodLesson extends LessonKit {
         }
     }
 
-    LessonStudio.LessonDef build() {
-        List<LessonStudio.Step> s = new ArrayList<>();
+    // ---- AST101: the guided steps ----
 
-        s.add(step("Gaps in the asteroid belt", """
-                Between Mars and Jupiter orbit hundreds of thousands of rocky {k:asteroids}. The chart
-                counts the **877,256** numbered ones, real data from NASA's small-body database, by
-                the size of their orbits.
+    LessonStudio.Step beltStep, whyStep;
+    boolean marks;
+    double[][] rocks;                      // {average distance (AU), angle at t = 0, height factor}
+    static final Color GAP = new Color(120, 200, 255);
 
-                The belt is not smooth. It has sharp **gaps**, found by Daniel Kirkwood in 1866 when
-                fewer than a hundred asteroids were known. The blue lines show where they fall: at
-                exactly the distances where an asteroid would go around the Sun 3 times for every 1
-                orbit of Jupiter (3:1), 5 for every 2, 7 for every 3, and 2 for every 1.
+    /** Asteroids drawn at random from the real belt's average distances. */
+    void sampleRocks() {
+        load();
+        if (rocks != null || total == 0) return;
+        java.util.Random rnd = new java.util.Random(28);
+        rocks = new double[6000][];
+        for (int i = 0; i < rocks.length; i++) {
+            double u = rnd.nextDouble() * total;
+            int k = 0;
+            while (k < binN.length - 1 && u >= binN[k]) u -= binN[k++];
+            rocks[i] = new double[]{binA[k] + 0.01 * rnd.nextDouble(), 2 * Math.PI * rnd.nextDouble(), rnd.nextGaussian() * 0.008, 0.55 + 0.55 * rnd.nextDouble()};
+        }
+    }
+    void belt(LessonStudio.R3 r) {
+        if (rocks == null) return;
+        double yr = host.simTime() / YEAR;
+        for (double[] q : rocks) {
+            double a = q[1] + 2 * Math.PI * yr / Math.pow(q[0], 1.5);
+            r.dot(v(q[0] * Math.cos(a), q[0] * Math.sin(a), q[0] * q[2]), q[3], new Color(226, 196, 150, 210));
+        }
+    }
+    void run(boolean on) { host.setTime(on ? 0.8 * YEAR : 0); }
 
-                > The rings on the map are the same gaps, around the real Sun, Mars and Jupiter.
+    void guided(List<LessonStudio.Step> s) {
+        beltStep = step("Is the asteroid belt evenly filled?", """
+                Between Mars and Jupiter lies the **asteroid belt**: more than a million known chunks of rock, left
+                over from when the planets formed. It fills the brown band.
                 """)
-                .watch(() -> v(0, -resA(RES[0]), 0))
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Mars", "Jupiter"); host.setOrbits(true, true); host.setTime(0.3 * YEAR);
-                    load(); camGoal = new double[]{0, 0, 5.8 * AU, 10, 0};
-                })
-                .controls(c -> timeSlider(c, "years", YEAR, 2))
-                .scene((r, hud, t) -> {
-                    for (int[] rs : RES) {
-                        r.polyline(circle(resA(rs)), true, new Color(120, 200, 255, 120), 1.2f, true);
-                    }
-                    r.label(v(0, -resA(RES[0]), 0), "3:1", new Color(120, 200, 255), 11.5f, 0, 12);
-                    r.label(v(0, -resA(RES[3]), 0), "2:1", new Color(120, 200, 255), 11.5f, 0, 12);
-                    hud.title("The real main belt", ACCENT);
-                    hud.row("numbered asteroids, 1.8–3.7 AU", String.format("%,d", total));
-                    for (int[] rs : RES)
-                        hud.row(String.format("gap %d:%d", rs[0], rs[1]), String.format("%.2f AU", resA(rs)), new Color(120, 200, 255));
-                    hud.formula("gap where P(Jupiter) / P(asteroid) = 3, 5/2, 7/3, 2");
-                    hud.inset("Asteroids by orbit size (0.01 AU bins)", 330, 220, (g, b) -> histInset(g, b, Double.NaN));
-                }));
+                .was("Gaps in the asteroid belt")
+                .predict("If we plotted the real asteroids, what would we see?", 1,
+                        "There are **gaps**! At some distances from the Sun there are hardly any asteroids. Look for the dark rings.",
+                        () -> { },
+                        "Evenly spread asteroids", "Bands with empty gaps", "One thin ring")
+                .tryIt("Turn on the markers to find the gaps. Then match them to the dips in the chart.")
+                .key("The asteroid belt has empty gaps, called {k:Kirkwood gaps}. They are at certain exact distances from the Sun.")
+                .more("""
+                        The chart counts **877,256** real asteroids from NASA's records by their average distance from
+                        the Sun.
 
-        s.add(step("Why the gaps? A rhythm with Jupiter", """
-                Jupiter is nearly a million times heavier than all the asteroids together, and every time it
-                passes one it gives it a small tug. Usually the passes happen at a different place
-                each time, so the tugs point every which way and cancel out.
+                        The 3-D view shows 6,000 dots spread the same way, each at its average distance and in one flat
+                        layer. Real asteroids also move in and out and up and down, so a photo of the belt would not
+                        show the gaps so clearly.
 
-                But an asteroid at a gap keeps a whole-number rhythm with Jupiter. At **2:1** it goes
-                around exactly twice per Jupiter orbit, so Jupiter passes it at **the same spot**
-                every time, and the tugs add up, orbit after orbit, until the asteroid is thrown onto
-                a new path. That is how the gaps were swept clear. Kepler's third law says where they
-                are:
-
-                $ a(gap) = a(Jupiter) × (1/2)^(2/3) = 5.20 AU × 0.63 = 3.28 AU
-
-                > The yellow dot is a test asteroid. Each red dot marks a pass by Jupiter. Pick an orbit
-                and watch where the passes land.
-                """)
-                .watch(() -> testPos(host.simTime()))
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Jupiter"); host.setOrbits(true, true); host.setTime(0.6 * YEAR);
-                    load(); resetTest(); camGoal = new double[]{0, 0, 5.8 * AU, 6, 0};
-                })
+                        The belt isn't crowded! The rocks are usually about a million kilometres apart. Spacecraft fly
+                        through it safely.
+                        """)
+                .unit(AU).symbols(14)
+                .cam(() -> new double[]{0, 0, (beltStep.predict.open() ? 5.7 : 3.6) * AU, beltStep.predict.open() ? 16 : 4, 0})
+                .enter(() -> { host.showOnly(null, "Mars", "Jupiter"); host.setOrbits(true, false); host.setTime(0.15 * YEAR); sampleRocks(); marks = false; })
                 .controls(c -> {
-                    c.choices("Test asteroid", PICKS, () -> Math.abs(testA - resA(RES[3])) < 0.005 ? 0 : Math.abs(testA - resA(RES[0])) < 0.005 ? 1
-                            : Math.abs(testA - 3.05) < 0.005 ? 2 : -1, k -> { testA = k == 0 ? resA(RES[3]) : k == 1 ? resA(RES[0]) : 3.05; resetTest(); });
-                    c.slider("Its orbit a", 2.0, 3.6, () -> testA, x -> { testA = x; resetTest(); }, x -> String.format("%.2f AU", x));
-                    timeSlider(c, "years", YEAR, 2);
+                    c.toggle("Mark the gaps", () -> marks, x -> marks = x);
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 0.15 * YEAR : 0));
                 })
                 .scene((r, hud, t) -> {
-                    double now = host.simTime();
-                    double[] ap = testPos(now), jp = scaleV(pos(host.state("Jupiter")), 1 / AU);
+                    boolean told = !beltStep.predict.open();
+                    if (told) belt(r);
+                    else {
+                        for (int i = 0; i < 120; i++) {
+                            double a = 2 * Math.PI * i / 120, b = 2 * Math.PI * (i + 1) / 120;
+                            r.poly(new double[][]{v(2.1 * Math.cos(a), 2.1 * Math.sin(a), 0), v(3.4 * Math.cos(a), 3.4 * Math.sin(a), 0),
+                                    v(3.4 * Math.cos(b), 3.4 * Math.sin(b), 0), v(2.1 * Math.cos(b), 2.1 * Math.sin(b), 0)}, new Color(200, 160, 110, 70), null, 0, 0.3);
+                        }
+                        r.label(v(0, 2.75, 0), "asteroid belt", new Color(236, 206, 160), 14f, 0, 0);
+                    }
+                    names(r, 14, "Mars", "Jupiter");
+                    if (marks && told) for (int i = 0; i < RES.length; i++) {
+                        double q = resA(RES[i]);
+                        r.polyline(circle(q), true, GAP, 1.8f, true);
+                        if (i != 2) r.label(v(0, q, 0), String.format("gap: %.1f AU", q), GAP, 13f, 0, 0);
+                    }
+                    if (told) hud.inset("Asteroids at each distance", 340, 210, (g, b) -> plainHist(g, b, marks));
+                    hud.note("Planets and asteroids are drawn far too big. Distances are to scale.");
+                });
+
+        whyStep = step("What made the gaps?", """
+                Meet a test asteroid (yellow). Each time **Jupiter** passes it, Jupiter's gravity gives it a small tug.
+                A red dot marks each pass.
+                """)
+                .was("Why the gaps? A rhythm with Jupiter")
+                .predict("In a gap, an asteroid goes around exactly twice for each trip of Jupiter. Where do they pass?", 0,
+                        "At the same place every time. The small tugs all add up, and in the end they pull the asteroid out of its orbit.",
+                        () -> pickTest(1),
+                        "Always at the same place", "At a new place each time", "They never pass")
+                .tryIt("Compare an asteroid in a gap with one outside. Where do the red dots land?")
+                .key("In a gap, an asteroid keeps in step with Jupiter. The tugs come at the same places and **add up**, until the asteroid is thrown out.")
+                .more("""
+                        It is like pushing a child on a swing. Push at the same point every time and the swing goes higher
+                        and higher. Push at random moments and nothing much happens.
+
+                        This is a {k:resonance}, the same kind of rhythm that Jupiter's moons keep.
+
+                        Asteroids thrown out of the gaps can end up crossing Earth's orbit. Some meteorites came to us this
+                        way.
+                        """)
+                .maths("""
+                        Jupiter's year is 11.9 years. Half of that is 5.93 years. Kepler's third law gives the distance:
+
+                        $ a³ = P² = 5.93² = 35.2,  so a = 3.28 AU
+
+                        That is where the outer gap is.
+                        """)
+                .unit(AU).symbols(18)
+                .cam(() -> new double[]{0, 0, 5.8 * AU, 8, 0})
+                .enter(() -> { host.showOnly(null, "Jupiter"); host.setOrbits(true, false); load(); pickTest(0); })
+                .controls(c -> {
+                    c.choices("Put the asteroid", new String[]{"Outside a gap", "In the 3.3 AU gap", "In the 2.5 AU gap"},
+                            () -> Math.abs(testA - resA(RES[3])) < 0.005 ? 1 : Math.abs(testA - resA(RES[0])) < 0.005 ? 2 : 0, this::pickTest);
+                    c.play("Play", "Pause", () -> host.timeScale() > 0, this::run);
+                })
+                .scene((r, hud, t) -> {
+                    double[] ap = testPos(host.simTime()), jp = scaleV(pos(host.state("Jupiter")), 1 / AU);
                     double d = Math.IEEEremainder(Math.atan2(ap[1], ap[0]) - Math.atan2(jp[1], jp[0]), 2 * Math.PI);
                     if (!Double.isNaN(prevD) && prevD < 0 && d >= 0 && d - prevD < Math.PI) {
                         meets.add(new double[][]{ap, jp});
                         if (meets.size() > 40) meets.remove(0);
                     }
                     prevD = d;
-                    r.polyline(circle(testA), true, alpha(SUN_C, 90), 1.2f, true);
+                    r.polyline(circle(testA), true, alpha(SUN_C, 170), 1.8f, true);
                     for (double[][] m : meets) {
-                        r.dot(m[0], 4.5, alpha(PERI_C, 220));
-                        r.line(m[0], m[1], alpha(PERI_C, 50), 1f, false);                // to where Jupiter really was
+                        r.line(m[0], m[1], alpha(PERI_C, 80), 1.4f, false);
+                        r.dot(m[0], 7, alpha(PERI_C, 230));
                     }
-                    r.dot(ap, 6, SUN_C);
-                    double P = Math.pow(testA, 1.5), PJ = Math.pow(aJ(), 1.5), ratio = PJ / P;
-                    hud.title("A test asteroid at " + String.format("%.2f AU", testA), SUN_C);
-                    hud.row("its year (Kepler III: P = a^1.5)", String.format("%.2f years", P));
-                    hud.row("Jupiter's year", String.format("%.2f years", PJ));
-                    hud.row("orbits per Jupiter orbit", String.format("%.3f", ratio), ACCENT);
-                    hud.row("passes by Jupiter so far", String.valueOf(meets.size()), PERI_C);
-                    hud.formula("same spot every pass → the tugs add up → the orbit is cleared");
-                    hud.inset("The real belt, and this orbit", 330, 200, (g, b) -> histInset(g, b, testA));
+                    r.dot(ap, 9, SUN_C);
+                    r.label(ap, "asteroid", SUN_C, 14f, 0, -22);
+                    names(r, 18, "Jupiter");
+                    double ratio = Math.pow(aJ() / testA, 1.5);
+                    hud.title("The test asteroid", SUN_C);
+                    hud.row("distance from the Sun", String.format("%.2f AU", testA));
+                    hud.row("trips for each of Jupiter's", String.format(Math.abs(ratio - Math.rint(ratio)) < 0.01 ? "exactly %.0f" : "%.2f", ratio), ACCENT);
+                    hud.row("passes so far", String.valueOf(meets.size()), PERI_C);
+                    hud.note(Math.abs(ratio - Math.rint(ratio)) < 0.01
+                            ? "The test asteroid's path doesn't change here. A real one would slowly be pulled off it."
+                            : "The test asteroid's path doesn't change here. A real one's would change only a little.");
+                });
+
+        ast101(s, beltStep, whyStep,
+                step("Check: in step with Jupiter", """
+                        Jupiter takes about **12 years** to go around the Sun. An asteroid in one gap goes around exactly
+                        **twice** in that time.
+                        """)
+                .reviews("What made the gaps?")
+                .unit(AU).symbols(18)
+                .cam(() -> new double[]{0, 0, 5.8 * AU, 8, 0})
+                .enter(() -> { host.showOnly(null, "Jupiter"); host.setOrbits(true, false); load(); pickTest(1); run(true); })
+                .quiz("How long is that asteroid's year?", 1,
+                      "It makes 2 trips in 12 years, so each trip takes 6 years.",
+                      "2 years", "6 years", "12 years", "24 years")
+                .why("It makes 2 trips in 12 years. How long is each one?",
+                     null,
+                     "That is Jupiter's year. The asteroid is faster.",
+                     "The asteroid is closer to the Sun than Jupiter, so its year is shorter.")
+                .scene((r, hud, t) -> {
+                    double[] ap = testPos(host.simTime());
+                    r.polyline(circle(testA), true, alpha(SUN_C, 170), 1.8f, true);
+                    r.dot(ap, 9, SUN_C);
+                    r.label(ap, "asteroid", SUN_C, 14f, 0, -22);
+                    names(r, 18, "Jupiter");
+                }),
+
+                step("Check: an empty orbit", """
+                        At **2.5 AU** from the Sun there are hardly any asteroids. Just inside and just outside that
+                        distance there are thousands.
+                        """)
+                .reviews("What made the gaps?")
+                .unit(AU).symbols(14)
+                .cam(() -> new double[]{0, 0, 3.6 * AU, 4, 0})
+                .enter(() -> { host.showOnly(null, "Mars"); host.setOrbits(true, false); host.setTime(0.15 * YEAR); sampleRocks(); })
+                .quiz("Why is that orbit nearly empty?", 2,
+                      "An asteroid there makes exactly 3 trips for each of Jupiter's. The tugs come at the same places, add up, and throw it out.",
+                      "No asteroids ever formed there", "The Sun's heat destroyed them", "Jupiter's tugs added up and threw them out")
+                .why("There are plenty just inside and outside it. Something emptied this one orbit.",
+                     "Asteroids closer to the Sun are fine, so heat isn't the reason.",
+                     null)
+                .scene((r, hud, t) -> {
+                    belt(r);
+                    r.polyline(circle(resA(RES[0])), true, GAP, 2f, true);
+                    r.label(v(0, resA(RES[0]), 0), "2.5 AU", GAP, 14f, 0, 0);
+                    names(r, 14, "Mars");
                 }));
 
-        s.add(step("Check: where is the 2:1 gap?", """
-                Jupiter orbits at **5.2 AU** and takes **11.9 years**. Kepler's third law: P² = a³,
-                with P in years and a in AU.
-                """)
-                .reviews("Why the gaps? A rhythm with Jupiter")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> { host.showOnly(null, "Mars", "Jupiter"); host.setOrbits(true, true); host.setTime(0); load(); camGoal = new double[]{0, 0, 5.8 * AU, 10, 0}; })
-                .quiz("Where would an asteroid go around exactly twice per Jupiter orbit?", 1,
-                      "Its year must be 11.9 / 2 = 5.9 years. Then a = P^(2/3) = 5.9^(2/3) = 3.3 AU, the 2:1 gap. "
-                    + "Halving the distance (2.6 AU) isn't right: the period goes as a^1.5, not as a.",
-                      "2.6 AU, half Jupiter's distance", "About 3.3 AU", "About 4.1 AU", "About 1.5 AU")
-                .why("Half the distance doesn't mean half the period: P² = a³, so P goes as a^1.5. Find the period first (half of 11.9 years), then a.",
+        ast101(s, whyStep.exam("Safe or not?", """
+                        This asteroid is between two gaps. For each trip of Jupiter's it goes around **2.23 times**, which
+                        isn't a simple number.
+                        """, () -> run(false), () -> { pickTest(0); host.setTime(2 * YEAR); })
+                .quiz("Will Jupiter's tugs throw it out of its orbit?", 2,
+                      "Jupiter passes it at a different place each time, so the tugs pull in different directions and mostly cancel out.",
+                      "Yes, the tugs always add up", "No, Jupiter never passes it", "No, the tugs come at different places", "Yes, it is too close to the Sun")
+                .why("They add up only when they come at the same places every time. Do they here?",
+                     "Jupiter goes around more slowly, so the asteroid keeps overtaking it.",
                      null,
-                     "An asteroid at 4.1 AU takes about 8.3 years, close to three orbits for every two of Jupiter's. You want two orbits per Jupiter orbit.",
-                     "At 1.5 AU an asteroid goes around in under 2 years, six or more times per Jupiter orbit, and that's inside Mars's orbit. Use P = 11.9 / 2 years and P² = a³.")
-                .scene((r, hud, t) -> hud.inset("Asteroids by orbit size", 330, 220, (g, b) -> histInset(g, b, Double.NaN))));
+                     "Its distance alone doesn't matter. Thousands of asteroids orbit closer in than this one."));
+    }
 
-        s.add(step("Check: an empty orbit", """
-                Hardly any asteroids orbit at **2.50 AU**, where an asteroid goes around 3 times for
-                every orbit of Jupiter.
-                """)
-                .reviews("Why the gaps? A rhythm with Jupiter")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> { host.showOnly(null, "Mars", "Jupiter"); host.setOrbits(true, true); host.setTime(0); load(); camGoal = new double[]{0, 0, 5.8 * AU, 10, 0}; })
-                .quiz("Why is that orbit nearly empty?", 2,
-                      "At 3:1 Jupiter passes the asteroid at the same places every time, so its tugs build up instead of "
-                    + "cancelling. Over time they stretch the orbit until it crosses Mars's or Earth's and the asteroid is "
-                    + "thrown out. Some of the meteorites that land on Earth started there.",
-                      "No asteroids ever formed there", "The Sun's heat evaporated them",
-                      "Jupiter's repeated tugs at the same spot changed their orbits", "They crashed into Mars")
-                .why("Orbits just inside and outside 2.50 AU are crowded, so asteroids did form all through this region. Something removed them from this one orbit.",
-                     "The gap is in the middle of the belt: asteroids closer to the Sun survive fine, so heat can't have picked out this one orbit.",
-                     null,
-                     "Mars orbits at 1.5 AU, far inside 2.50 AU. An asteroid can only reach Mars after something stretches its orbit. What could do that?")
-                .scene((r, hud, t) -> hud.inset("Asteroids by orbit size", 330, 220, (g, b) -> histInset(g, b, Double.NaN))));
+    void pickTest(int k) { testA = k == 1 ? resA(RES[3]) : k == 2 ? resA(RES[0]) : 3.05; resetTest(); run(true); }
 
+    /** The real belt as a bar chart by distance, with plain labels. */
+    void plainHist(Graphics2D g, Rectangle b, boolean gaps) {
+        double max = 0;
+        for (double n : binN) max = Math.max(max, n);
+        double x0 = b.x + 8, w = b.width - 16, base = b.getMaxY() - 34, h = base - b.y - 22;
+        g.setColor(new Color(226, 190, 140));
+        for (int i = 0; i < binA.length; i++) {
+            if (binA[i] < 2.0 || binA[i] >= 3.5) continue;
+            double y = h * binN[i] / max;
+            g.fill(new Rectangle2D.Double(x0 + w * (binA[i] - 2) / 1.5, base - y, w * 0.01 / 1.5 + 0.3, y));
+        }
+        g.setFont(LessonStudio.uiFont(Font.PLAIN, 11.5f));
+        g.setColor(DIM);
+        FontMetrics fm = g.getFontMetrics();
+        for (double a = 2.0; a < 3.45; a += 0.5) {
+            String s = String.format("%.1f", a);
+            g.drawString(s, (float) clamp(x0 + w * (a - 2) / 1.5 - fm.stringWidth(s) / 2.0, x0, x0 + w - 20), (float) base + 14);
+        }
+        String s = "average distance from the Sun (AU)";
+        g.drawString(s, (float) (b.getCenterX() - fm.stringWidth(s) / 2.0), (float) base + 29);
+        if (gaps) for (int[] q : RES) {
+            double x = x0 + w * (resA(q) - 2) / 1.5;
+            g.setColor(GAP);
+            g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{4f, 3f}, 0f));
+            g.draw(new Line2D.Double(x, b.y + 16, x, base));
+            g.drawString("gap", (float) x - 10, b.y + 12);
+        }
+    }
+
+    LessonStudio.LessonDef build() {
+        List<LessonStudio.Step> s = new ArrayList<>();
+
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "Gaps in the Asteroid Belt",
-                "Kirkwood gaps and resonance with Jupiter",
-                "Count 877,256 real asteroids by orbit size, find the gaps where an orbit would keep a "
-              + "whole-number rhythm with Jupiter, and watch Jupiter's tugs pile up at a resonance.",
+                "How Jupiter shapes the asteroid belt",
+                "See where the real asteroids are, find the empty rings among them, and "
+              + "watch how Jupiter's small tugs add up to clear them out.",
                 new Color(220, 180, 130), s, _ -> { });
     }
 }

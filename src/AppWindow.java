@@ -97,6 +97,20 @@ final class AppWindow {
         if (s.getBool("window.maximized", false)) frame.setExtendedState(Frame.MAXIMIZED_BOTH);
     }
 
+    /** Long text for a dialog: it scrolls where the screen is too short for it. */
+    private static JScrollPane scrolling(String text) {
+        JTextArea a = new JTextArea(text);
+        a.setEditable(false);
+        a.setOpaque(false);
+        a.setFont(UIManager.getFont("Label.font"));
+        a.setCaretPosition(0);
+        JScrollPane s = new JScrollPane(a);
+        s.setBorder(BorderFactory.createEmptyBorder());
+        Dimension d = s.getPreferredSize();
+        s.setPreferredSize(new Dimension(d.width + 24, Math.min(d.height, (int) (0.7 * Toolkit.getDefaultToolkit().getScreenSize().height))));
+        return s;
+    }
+
     /**
      * The Cinema menu: play cinematic scripts live (see {@link CinemaMode}), tour the coming
      * events, record a shot from the view (F7 adds a key, F8 plays it) and render scripts.
@@ -182,7 +196,7 @@ final class AppWindow {
     private static void showAbout(JFrame frame) {
         String html = """
                 <html><body style='width:400px'>
-                <p style='font-size:15pt'><b>%s</b></p>
+                <p style='font-size:15pt'><b>%s</b> %s</p>
                 <p>A real-date 3-D model of the Solar System, with a planetarium, lessons and spacecraft.
                 The planets, comets and asteroids move under their mutual gravity (a symplectic
                 Wisdom–Holman integrator with general relativity), the Moon follows ELP/MPP02, and the
@@ -197,7 +211,8 @@ final class AppWindow {
                 Satellite imagery: Esri World Imagery (© Esri, Maxar, Earthstar Geographics)</p>
                 <p><b>Built with</b> FlatLaf and JOGL, running on Java %s.</p>
                 <p>MIT License, © 2025 Ethan Lin<br>Settings are saved in %s</p>
-                </body></html>""".formatted(APP_NAME, System.getProperty("java.version"),
+                </body></html>""".formatted(APP_NAME,
+                Updater.version() == null ? "" : Updater.version(), System.getProperty("java.version"),
                 AppSettings.file().getParent());
         JOptionPane.showMessageDialog(frame, html, "About " + APP_NAME,
                 JOptionPane.INFORMATION_MESSAGE, new ImageIcon(icon(64)));
@@ -341,10 +356,13 @@ final class AppWindow {
         // Every checkbox below mirrors a panel setting; the menus re-read them when opened,
         // since the keys and lessons change the same settings.
         java.util.List<Toggle> toggles = new ArrayList<>();
+        UpdateBar[] updates = {null};
         Runnable quit = () -> {
             saveSettings(settings, frame, panel, toggles);
+            updates[0].beforeExit();
             System.exit(0);
         };
+        updates[0] = new UpdateBar(frame, quit, () -> panel.searchBarPanel != null && panel.searchBarPanel.isVisible());
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) { quit.run(); }
         });
@@ -455,6 +473,9 @@ final class AppWindow {
                     if (v && panel.gpuKnownUnavailable()) v = false;
                     panel.gpuSpheres = v;
                 }));
+        JMenuItem rateItem = viewMenu.add(toggle(toggles, panel, "view.displayRate", "Match the display's refresh rate", 0,
+                () -> panel.matchDisplayRate, v -> { panel.matchDisplayRate = v; panel.updateFramePeriod(); }));
+        rateItem.setToolTipText("Smoother motion on a fast display; off holds the view to 60 frames a second, which saves battery");
         viewMenu.addSeparator();
         viewMenu.add(toggle(toggles, panel, null, "Show only selected planet", KeyEvent.VK_B,
                 () -> panel.showOnlySelected, v -> panel.showOnlySelected = v));
@@ -478,6 +499,12 @@ final class AppWindow {
         locationItem.addActionListener(_ -> panel.skyView().showLocationDialog());
         viewMenu.add(skyItem);
         viewMenu.add(locationItem);
+        JMenuItem moonItem = new SolarSystemSimulation.KeyHintMenuItem("Stand on the Moon", KeyEvent.VK_J);
+        moonItem.addActionListener(_ -> panel.enterMoonView());
+        viewMenu.add(moonItem);
+        JMenuItem flyItem = new SolarSystemSimulation.KeyHintMenuItem("Fly through space", KeyEvent.VK_F);
+        flyItem.addActionListener(_ -> panel.enterFlight());
+        viewMenu.add(flyItem);
 
         // Add planet visibility submenu
         viewMenu.addSeparator();
@@ -527,7 +554,7 @@ final class AppWindow {
         controlsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0));
         controlsItem.addActionListener(_ -> JOptionPane.showMessageDialog(
                 frame,
-                """
+                scrolling("""
                         Controls:
                         - Mouse wheel / + -: Fly the camera in/out
                           (nearer a body, it slows as the surface comes up)
@@ -553,6 +580,8 @@ final class AppWindow {
                         - T: True / apparent positions (light-time from Earth)
                         - H: Hide/show all UI (menu, search, sidebar)
                         - K: Sky from Earth (planetarium) on / off
+                        - J: Stand on the Moon on / off
+                        - F: Fly through space on / off
                         - F7: Record the view as a key of a shot
                         - F8: Play the recorded shot in the cinema
 
@@ -579,6 +608,26 @@ final class AppWindow {
                         (In Earth Explorer, V looks up at the sky
                         from the point under the map centre.)
 
+                        Fly through space:
+                        - W S: forward, back   - A D: left, right
+                        - E Q: up, down   - Shift: faster
+                        - Wheel / + -: move nearer / farther
+                        - Drag / arrows: look around
+                        - G: go to a star, or find one by name
+                        - Click a star or planet: turn to it, then G to go
+                        - Home: turn to the Sun
+                        - Esc / F: leave
+
+                        Stand on the Moon:
+                        - W A S D: walk   - Shift: faster
+                        - Drag / arrows: look around   - Wheel / + -: zoom
+                        - [ ]: exposure   - E: automatic exposure
+                        - 1: Apollo 17's landing   - 2 to 5: next sunrise,
+                          noon, sunset, midnight   - 6: next eclipse
+                        - , .: an hour back / on
+                          (Shift: a day)   - T: jump to now
+                        - Home: back to the landing site   - Esc / J: leave
+
                         Menu shortcuts:
                         - Ctrl+G: Go to date   - Ctrl+T: Jump to today
                         - Ctrl+E: Next events   - Ctrl+L: Lessons
@@ -590,7 +639,7 @@ final class AppWindow {
                         Use View menu for:
                         - Asteroid Belt
                         - Kuiper Belt
-                        - Frost Lines (H2O and CO2)""",
+                        - Frost Lines (H2O and CO2)"""),
                 "Controls",
                 JOptionPane.INFORMATION_MESSAGE));
         JMenuItem aboutItem = new JMenuItem("About " + APP_NAME);
@@ -600,6 +649,15 @@ final class AppWindow {
         helpMenu.add(controlsItem);
         helpMenu.addSeparator();
         helpMenu.add(aiChatItem);
+        helpMenu.addSeparator();
+        JMenuItem newsItem = new JMenuItem("What's new");
+        newsItem.addActionListener(_ -> updates[0].showAllNews());
+        JMenuItem updateItem = new JMenuItem("Check for updates");
+        updateItem.addActionListener(_ -> updates[0].check(true));
+        helpMenu.add(newsItem);
+        helpMenu.add(updateItem);
+        helpMenu.add(toggle(toggles, panel, "updates.automatic", "Update automatically", 0,
+                () -> updates[0].automatic, v -> updates[0].automatic = v));
         helpMenu.addSeparator();
         helpMenu.add(aboutItem);
 
@@ -613,6 +671,8 @@ final class AppWindow {
             it.addActionListener(_ -> {
                 if (panel.lessonActive()) panel.lessonStudio.exitLesson();
                 if (panel.skyViewActive) panel.exitSkyView();
+                panel.exitMoonView();
+                panel.exitFlight();
                 if (panel.earthExplorerActive) panel.exitEarthExplorer();
                 panel.missionPlayer.start(m);
                 panel.requestFocusInWindow();
@@ -657,7 +717,7 @@ final class AppWindow {
         educationMenu.add(presentItem);
         // The course bundle the picker opens on: -Dsss.course, else the one used last.
         if (System.getProperty("sss.course") == null)
-            panel.lessonStudio.setCourse(LessonStudio.courseIndex(settings.get("lessons.course", "AST221")));
+            panel.lessonStudio.setCourse(LessonStudio.courseIndex(settings.get("lessons.course", "AST101")));
         for (int ci = 0; ci < LessonStudio.COURSES.size(); ci++) {
             final int courseIndex = ci;
             LessonStudio.Course course = LessonStudio.COURSES.get(ci);
@@ -851,7 +911,10 @@ final class AppWindow {
 
         // Main content with top bar + simulation panel
         JPanel content = new JPanel(new BorderLayout());
-        content.add(topBar, BorderLayout.NORTH);
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(updates[0], BorderLayout.NORTH);
+        top.add(topBar, BorderLayout.CENTER);
+        content.add(top, BorderLayout.NORTH);
 
         // Left navigation: hierarchical planet→moon tree
         JPanel leftNav = new JPanel(new BorderLayout());
@@ -1069,6 +1132,7 @@ final class AppWindow {
         frame.setVisible(true);
         // Give the canvas keyboard focus so shortcuts work immediately.
         SwingUtilities.invokeLater(panel::requestFocusInWindow);
+        updates[0].start();
         // -Dsss.lesson=N starts lesson N (1-based) at start-up; 0 = just open the lesson list.
         String lessonProp = System.getProperty("sss.lesson");
         if (lessonProp != null) {

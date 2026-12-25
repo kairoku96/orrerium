@@ -80,203 +80,277 @@ final class RetrogradeLesson extends LessonKit {
         return new double[]{(1 + Math.cos(i)) / 2, 2 * 6.0518e6 / d / ARCSEC, ahead < 180 ? 1 : 0, d};
     }
 
-    LessonStudio.LessonDef build() {
-        List<LessonStudio.Step> s = new ArrayList<>();
+    // ---- AST101: the guided steps ----
 
-        s.add(step("Mars goes backwards", """
-                Night after night, the planets creep slowly eastward against the stars. But every
-                couple of years Mars stops, drifts **backward** (west) for about two months, stops
-                again, and carries on east. This is {k:retrograde motion}, and it puzzled
-                astronomers for 2,000 years.
+    LessonStudio.Step loopStep, passStep;
 
-                Here is the real Mars, plotted once a night from October 2026 to June 2027 against
-                the stars of Cancer and Leo. The loop is centred on February 19, 2027, when Mars is
-                at {k:opposition}: opposite the Sun in our sky, closest to Earth and brightest.
+    /** Mars's {ecliptic longitude°, latitude°} from Earth on each night of the track. */
+    double[][] eclTrack;
+    void sampleEcl() {
+        if (eclTrack != null) return;
+        eclTrack = new double[NIGHTS][];
+        for (int i = 0; i < NIGHTS; i++) eclTrack[i] = marsEcl(tOf(i));
+    }
+    double[] marsEcl(double t) {
+        double[] d = sub(pos(host.stateAt("Mars", t)), pos(host.stateAt("Earth", t)));
+        return new double[]{eclLon(d), Math.toDegrees(Math.asin(d[2] / len(d)))};
+    }
+    /** What we see from Earth: Mars's track against the stars so far, east to the left. */
+    void trackInset(Graphics2D g, Rectangle b, boolean back) {
+        double lo = 999, hi = -999, la = 99, ha = -99, l0 = eclTrack[0][0];
+        double[] x = new double[NIGHTS], y = new double[NIGHTS];
+        for (int i = 0; i < NIGHTS; i++) {
+            x[i] = Math.IEEEremainder(eclTrack[i][0] - l0, 360); y[i] = eclTrack[i][1];
+            lo = Math.min(lo, x[i]); hi = Math.max(hi, x[i]); la = Math.min(la, y[i]); ha = Math.max(ha, y[i]);
+        }
+        double k = (b.width - 36) / (hi - lo), cy = b.getCenterY() - 6, mid = (la + ha) / 2;
+        java.util.Random rnd = new java.util.Random(4);
+        for (int i = 0; i < 70; i++) {
+            g.setColor(alpha(Color.WHITE, 50 + rnd.nextInt(110)));
+            double d = 1 + rnd.nextDouble() * 1.3;
+            g.fill(new java.awt.geom.Ellipse2D.Double(b.x + rnd.nextDouble() * b.width, b.y + rnd.nextDouble() * b.height, d, d));
+        }
+        double now = clamp((host.simTime() - SPAN0) / (SPAN1 - SPAN0) * (NIGHTS - 1), 0, NIGHTS - 1);
+        g.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        double px = 0, py = 0;
+        for (int i = 0; i <= (int) now; i++) {
+            double qx = b.getMaxX() - 18 - (x[i] - lo) * k, qy = cy - (y[i] - mid) * k;
+            g.setColor(i > 0 && x[i] < x[i - 1] ? APO_C : GREEN);
+            if (i > 0) g.draw(new java.awt.geom.Line2D.Double(px, py, qx, qy));
+            px = qx; py = qy;
+        }
+        g.setColor(planetColor("Mars"));
+        g.fill(new java.awt.geom.Ellipse2D.Double(px - 6, py - 6, 12, 12));
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+        g.setColor(back ? APO_C : GREEN);
+        String s = back ? "moving backward" : "moving forward";
+        g.drawString(s, (float) (b.getCenterX() - g.getFontMetrics().stringWidth(s) / 2.0), (float) b.getMaxY() - 6);
+    }
 
-                > The marker plays the nights back at 12 a second. Pause it and drag the date to
-                step through the loop yourself.
+    void guided(List<LessonStudio.Step> s) {
+        loopStep = step("What path does Mars take across the stars?", """
+                Every night Mars is in a slightly different place among the stars. Suppose you marked its
+                place on a star map **every night for eight months**.
                 """)
+                .was("Mars goes backwards")
+                .predict("What would your line of marks look like?", 1,
+                        "It has a loop! Mars stops, goes backward for about 80 nights, stops again and carries on. This is {k:retrograde motion}.",
+                        () -> { night = 0; playing = true; },
+                        "A straight line", "A line with a loop in it", "A full circle")
+                .tryIt("Slide through the nights. On what date does Mars start going backward?")
+                .key("Planets usually drift east against the stars. Now and then one goes backward for a while. This is **retrograde motion**.")
+                .more("""
+                        The word planet comes from the Greek for wanderer. This backward drift puzzled
+                        astronomers for 2,000 years.
+
+                        It is slow. You wouldn't notice it in one evening, only by comparing nights. (Everything
+                        in the sky also moves from east to west each night, because Earth spins.)
+
+                        These are Mars's real positions from October 2026 to June 2027, among the stars of Leo
+                        and Cancer. East is on the left, as it is when you face south.
+                        """)
                 .watch(() -> track == null ? null : host.skyEnuRaDec(track[(int) Math.round(night)][0], track[(int) Math.round(night)][1]))
                 .sky(() -> skyView)
                 .enter(() -> {
                     host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
-                    host.goToUTC(2027, 2, 19, 5, 0);                       // midnight in Mississauga
-                    host.setTime(0);
-                    host.skyLayers(false, false, true, true);
                     sampleTrack();
+                    host.goToUTC(2026, 2, 19, 5, 0);          // the same stars a year before: no Moon, and Mars itself is elsewhere
+                    host.setTime(0);
+                    host.skyLayers(false, false, true, true); host.skyBodyNames(false);
                     double[] mid = norm(add(host.skyEnuRaDec(track[0][0], track[0][1]), host.skyEnuRaDec(track[NIGHTS - 1][0], track[NIGHTS - 1][1])));
                     mid = norm(add(mid, host.skyEnuRaDec(track[NIGHTS / 2][0], track[NIGHTS / 2][1])));
-                    skyView = new double[]{Math.round(azOf(mid)), Math.round(altOf(mid)), 42};
-                    night = 0; playing = true;
+                    skyView = new double[]{Math.round(azOf(mid)), Math.round(altOf(mid)), 38};
+                    night = 0; playing = false;
                 })
                 .controls(c -> {
-                    c.toggle("Play the nights", () -> playing, x -> playing = x);
-                    c.slider("Date", 0, NIGHTS - 1, () -> night, x -> { night = x; playing = false; }, x -> date(tOf(x)));
+                    c.slider("Night", 0, NIGHTS - 1, () -> night, x -> { night = x; playing = false; }, x -> date(tOf(x)));
+                    c.play("Play the nights", "Pause", () -> playing, x -> playing = x);
                 })
                 .scene((r, hud, t) -> {
-                    double[][] p = new double[NIGHTS][];
-                    for (int i = 0; i < NIGHTS; i++) p[i] = host.skyEnuRaDec(track[i][0], track[i][1]);
-                    r.polyline(p, false, alpha(PERI_C, 150), 1.6f, false);
-                    for (int i = 0; i < NIGHTS; i += 30) r.dot(p[i], 2.5, alpha(INK, 170));
-                    if (station1 > 0) r.label(p[station1], "stops, turns back: " + date(tOf(station1)), APO_C, 12f, 0, -16);
-                    if (station2 > 0) r.label(p[station2], "turns east again: " + date(tOf(station2)), GREEN, 12f, 0, 22);
                     int k = (int) Math.round(night);
-                    r.ring(p[k], 9, SUN_C, 2.2f);
-                    r.label(p[k], "Mars on " + date(tOf(night)), SUN_C, 12f, 0, 20);
-                    r.dot(p[k], 4.5, SUN_C);
+                    double[] prev = null;
+                    for (int i = 0; i <= k; i++) {
+                        double[] p = host.skyEnuRaDec(track[i][0], track[i][1]);
+                        boolean b = i > 0 && dRa(i - 1, i) < 0;
+                        if (prev != null) r.line(prev, p, b ? APO_C : GREEN, 3.4f, false);
+                        prev = p;
+                    }
+                    if (k > station1) r.label(host.skyEnuRaDec(track[station1][0], track[station1][1]), "stops, goes back", APO_C, 14f, -84, 6);
+                    if (k > station2) r.label(host.skyEnuRaDec(track[station2][0], track[station2][1]), "goes forward again", GREEN, 14f, 92, 6);
+                    r.dot(prev, 7, planetColor("Mars"));
+                    r.ring(prev, 13, SUN_C, 2.4f);
+                    r.label(prev, "Mars", SUN_C, 15f, 0, 30);
                     boolean back = k > 0 && dRa(k - 1, k) < 0;
                     hud.title("Mars, one night at a time", ACCENT);
-                    hud.row("date", date(tOf(night)));
-                    hud.row("moving", back ? "west: backward (retrograde)" : "east: forward", back ? APO_C : GREEN);
-                    hud.row("backward from", station1 > 0 ? date(tOf(station1)) + " to " + date(tOf(station2)) : "");
-                    hud.row("opposition", "Feb 19, 2027");
-                    hud.formula("dots every 30 nights;   east is to the left");
-                }));
+                    hud.row("night", date(tOf(night)));
+                    hud.row("moving", back ? "backward (west)" : "forward (east)", back ? APO_C : GREEN);
+                });
 
-        s.add(step("Earth overtakes Mars", """
-                From above, the mystery goes away. Earth is on the inside lane and moves faster, so
-                every 26 months it catches up with Mars and passes it. The lines are our line of
-                sight to Mars every 12 days, carried on to the distant stars.
-
-                While Earth is far behind, the sight line swings forward. As Earth draws level and
-                passes, around opposition, the sight line swings **backward** against the stars,
-                like a slower car seeming to slide backward as you overtake it on the highway. Then
-                forward again. Mars itself never reverses.
-
-                This was a key argument for Copernicus (1543): a Sun-centred system explains the
-                loops simply, where Ptolemy needed circles on circles.
+        passStep = step("Why does Mars seem to back up?", """
+                Now look down from above. Earth is on the inside track and moves faster than Mars. The
+                yellow line is where **we** look to see Mars.
                 """)
+                .was("Earth overtakes Mars")
+                .predict("Earth is about to pass Mars. What does Mars really do?", 1,
+                        "Mars keeps going forward. As we pass, our line of sight swings backward, like a slower car that seems to slide back.",
+                        () -> { jumpTo(OPP - 75 * DAY); host.setTime(9 * DAY); },
+                        "It turns around and goes back", "It keeps going forward", "It stops and waits")
+                .tryIt("Play it and watch both views. Where is Earth when Mars seems to go backward?")
+                .key("Mars never goes backward. It only **looks** that way when the faster Earth passes it on the inside.")
+                .more("""
+                        Earth catches up with Mars every 26 months. At the middle of the backward stretch the Sun,
+                        Earth and Mars are in line. This is called {k:opposition}, and it is when Mars is closest
+                        and brightest.
+
+                        In 1543 Copernicus used this simple explanation to argue that the planets go around the
+                        Sun. The older Earth-centred system needed circles on top of circles.
+                        """)
                 .watch(() -> scaleV(pos(host.state("Earth")), 1 / AU))
-                .unit(AU)
-                .cam(() -> camGoal)
+                .unit(AU).symbols(17)
+                .cam(() -> new double[]{0, 0, 2.75 * AU, 5, 0})
                 .enter(() -> {
-                    host.showOnly(null, "Earth", "Mars"); host.setOrbits(true, true);
-                    host.goToUTC(2026, 11, 1, 0, 0);
-                    host.setTime(4 * DAY);
-                    camGoal = new double[]{0, 0, 2.3 * AU, 8, 0};
+                    sampleEcl();
+                    host.showOnly(null, "Earth", "Mars"); host.setOrbits(true, false);
+                    jumpTo(OPP - 75 * DAY); host.setTime(0);
                 })
-                .controls(c -> timeSlider(c, "days", DAY, 10))
+                .live(() -> loop(SPAN0, SPAN1 - SPAN0))
+                .controls(c -> dates(c, "Date", () -> SPAN0, SPAN1 - SPAN0, 9 * DAY, t -> day(t), "Play"))
                 .scene((r, hud, t) -> {
-                    double now = host.simTime(), R = 3.1;
-                    double[] prevEnd = null;
-                    for (int k = 14; k >= 0; k--) {
-                        double tk = now - k * 12 * DAY;
+                    double now = host.simTime(), R = 2.55;
+                    double[] prev = null;
+                    for (int k = 12; k >= 0; k--) {
+                        double tk = now - k * 10 * DAY;
+                        if (tk < SPAN0) continue;
                         double[] e = scaleV(pos(host.stateAt("Earth", tk)), 1 / AU), m = scaleV(pos(host.stateAt("Mars", tk)), 1 / AU);
-                        double[] end = toBackdrop(e, norm(sub(m, e)), R);      // in 3-D, so the line passes through Mars from any angle
-                        int a = 40 + 200 * (14 - k) / 14;
-                        r.line(e, end, alpha(k == 0 ? SUN_C : INK, k == 0 ? 230 : a / 2), k == 0 ? 2f : 1f, false);
-                        r.dot(end, k == 0 ? 5 : 3, alpha(PERI_C, a));
-                        if (prevEnd != null) r.line(prevEnd, end, alpha(PERI_C, a), 1.4f, false);
-                        prevEnd = end;
+                        double[] end = toBackdrop(e, norm(sub(m, e)), R);
+                        if (k > 0) r.line(e, end, alpha(INK, 90 - 6 * k), 1f, false);
+                        else {
+                            r.line(e, end, SUN_C, 2.6f, false);
+                            r.dot(end, 7, planetColor("Mars"));
+                            r.label(end, "where we see Mars", SUN_C, 14f, 0, end[1] > 0 ? -20 : 22);
+                        }
+                        prev = end;
                     }
-                    double[][] ring = new double[180][];
-                    for (int i = 0; i < 180; i++) ring[i] = v(R * Math.cos(2 * Math.PI * i / 180), R * Math.sin(2 * Math.PI * i / 180), 0);
-                    r.polyline(ring, true, alpha(INK, 40), 1f, true);
-                    r.label(ring[25], "the distant stars", alpha(INK, 170), 11.5f, 0, -12);
-                    double[] e0 = pos(host.stateAt("Earth", now)), m0 = pos(host.stateAt("Mars", now));
-                    double[] e1 = pos(host.stateAt("Earth", now + DAY)), m1 = pos(host.stateAt("Mars", now + DAY));
-                    double drift = Math.IEEEremainder(eclLon(sub(m1, e1)) - eclLon(sub(m0, e0)), 360);
-                    hud.title("Mars as seen from Earth", ACCENT);
-                    hud.row("date", host.dateString());
-                    hud.row("Earth to Mars", au(len(sub(m0, e0)) / AU));
-                    hud.row("drift against the stars", String.format("%+.2f° per day", drift).replace('-', '−'), drift < 0 ? APO_C : GREEN);
-                    hud.row("so Mars looks to be moving", drift < 0 ? "backward (west)" : "forward (east)", drift < 0 ? APO_C : GREEN);
-                    hud.formula("the faster inner planet overtakes the outer one");
-                }));
+                    java.util.Random rnd = new java.util.Random(11);
+                    for (int i = 0; i < 150; i++) {
+                        double th = 2 * Math.PI * rnd.nextDouble(), q = R + 0.02 + 0.13 * rnd.nextDouble();
+                        r.dot(v(q * Math.cos(th), q * Math.sin(th), 0), 1 + rnd.nextDouble() * 1.4, alpha(Color.WHITE, 90 + rnd.nextInt(150)));
+                    }
+                    names(r, 17, "Earth", "Mars");
+                    double[] a = marsEcl(now), z = marsEcl(now + DAY);
+                    boolean back = Math.IEEEremainder(z[0] - a[0], 360) < 0;
+                    hud.title("Seen from above", ACCENT);
+                    hud.row("date", day(now));
+                    hud.row("Mars really moves", "forward", GREEN);
+                    hud.row("we see it move", passStep.predict.open() ? "?" : back ? "backward" : "forward", back ? APO_C : GREEN);
+                    if (!passStep.predict.open()) hud.inset("What we see from Earth", 270, 190, (g, b) -> trackInset(g, b, back));
+                    hud.note("Planets are drawn far too big. The real stars are vastly farther away than this ring.");
+                });
 
-        s.add(venusStep = step("Venus has phases", """
-                In 1610 Galileo turned his new telescope on Venus and saw it go through **phases**
-                like the Moon, from a thin crescent to nearly full. And it changed size: a big
-                crescent when near us, a small, nearly full disc when far away.
-
-                In Ptolemy's Earth-centred system Venus always stays between the Earth and the Sun,
-                so we would only ever see it as a crescent. A nearly full Venus has to be on the
-                **far side of the Sun**: Venus orbits the Sun. It was some of the first hard evidence
-                against an Earth-centred universe.
-
-                > This is the real Venus through a telescope pointed from Earth, at a fixed
-                magnification, so you see its true change in size. Time runs at 6 days per second
-                through its 19-month cycle. Switch to "From above" to see where it is.
+        LessonStudio.Step phases = step("What does Venus look like in a telescope?", """
+                In 1610 Galileo aimed his small telescope at Venus and drew what he saw. This is the real
+                Venus as seen from Earth. The box shows where it is.
                 """)
+                .was("Venus has phases")
+                .predict("When Venus comes close to us, what does it look like?", 0,
+                        "A big, thin crescent. When it is close it is between us and the Sun, so most of its sunlit side faces away.",
+                        () -> { host.setTime(0); glideTo(secondsOf(2026, 10, 4, 0, 0), 8); },
+                        "Big, with a thin crescent lit", "Big and fully lit", "Small and fully lit")
+                .tryIt("Slide through the months. Where is Venus when it looks small and nearly full?")
+                .key("Venus shows phases, like the Moon. It looks nearly full only when it is **beyond the Sun**, so it must orbit the Sun.")
+                .more("""
+                        In the old Earth-centred system Venus always stayed between us and the Sun. Then it could
+                        never look nearly full. Galileo's drawings were some of the first strong evidence that
+                        the planets go around the Sun.
+
+                        The view never zooms, so the change in size is real. Venus is six times closer to us at
+                        its nearest than at its farthest.
+                        """)
                 .watch(() -> scaleV(pos(host.state("Venus")), 1 / AU))
                 .unit(AU)
                 .cam("Venus", () -> camGoal)
                 .enter(() -> {
-                    host.showOnly(null, "Venus", "Earth"); host.setOrbits(true, true);
-                    host.goToUTC(2026, 6, 1, 0, 0);
-                    host.setTime(6 * DAY);
-                    venusStep.follow = venusView == 0 ? "Venus" : null;
+                    host.showOnly(null, "Venus", "Earth"); host.setOrbits(false, false);
+                    venusView = 0;
+                    jumpTo(secondsOf(2026, 4, 20, 0, 0)); host.setTime(0); frameVenus();
                 })
-                .live(this::frameVenus)
-                .controls(c -> {
-                    c.choices("View", new String[]{"Through a telescope", "From above"}, () -> venusView, k -> {
-                        venusView = k;
-                        venusStep.follow = k == 0 ? "Venus" : null;
-                    });
-                    timeSlider(c, "days", DAY, 15);
-                })
+                .live(() -> { loop(VENUS0, VENUS_SPAN); frameVenus(); })
+                .controls(c -> dates(c, "Date", () -> VENUS0, VENUS_SPAN, 14 * DAY, t -> month(t), "Play"))
                 .scene((r, hud, t) -> {
-                    double now = host.simTime();
-                    double[] e = scaleV(pos(host.state("Earth")), 1 / AU), vv = scaleV(pos(host.state("Venus")), 1 / AU);
-                    if (venusView == 1) r.line(e, vv, alpha(SUN_C, 200), 1.6f, false);
-                    double[] vn = venus(now);
-                    boolean evening = vn[2] > 0;
-                    hud.title("Venus through a telescope", ACCENT);
-                    hud.row("date", host.dateString());
-                    hud.row("lit part of the face we see", String.format("%.0f%%", 100 * vn[0]), ACCENT);
-                    hud.row("apparent size", String.format("%.0f″", vn[1]));
-                    hud.row("distance from Earth", au(vn[3] / AU));
-                    hud.row("in our sky", evening ? "evening star (after sunset)" : "morning star (before dawn)");
-                    hud.row("compared with the Sun (1 AU)", vn[3] > AU ? "farther away" : "nearer");
-                    hud.formula("near: big crescent;   far: small and nearly full");
+                    double[] vn = venus(host.simTime());
+                    hud.title("Venus from Earth", ACCENT);
+                    hud.row("date", day(host.simTime()));
+                    hud.row("lit part we see", String.format("%.0f%%", 100 * vn[0]), SUN_C);
+                    hud.row("distance from us", String.format("%.0f million km", vn[3] / 1e9));
+                    insetAbove(hud, "Seen from above", "Earth", "Venus");
+                });
+
+        ast101(s, loopStep, passStep, phases,
+                step("Check: when Mars goes backward", """
+                        Mars looks as if it goes backward for about 80 days, once every 26 months.
+                        """)
+                .reviews("Why does Mars seem to back up?")
+                .unit(AU).symbols(18)
+                .cam(() -> new double[]{0, 0, 1.95 * AU, 5, 0})
+                .enter(() -> { host.showOnly(null, "Earth", "Mars"); host.setOrbits(true, false); jumpTo(OPP); host.setTime(0); })
+                .quiz("When does this happen?", 0,
+                      "It happens when Earth passes Mars on the inside, as in this picture. Our line of sight swings backward, but Mars "
+                    + "keeps going forward.",
+                      "When Earth passes Mars", "When Mars stops and turns around", "When Mars is behind the Sun", "Every night around midnight")
+                .why(null,
+                     "Mars never turns around. Only our view of it changes.",
+                     "Then Mars is on the far side of its orbit, and we aren't passing it.",
+                     "Every night the whole sky moves west because Earth spins. This is a slow drift against the stars, over weeks.")
+                .scene((r, hud, t) -> names(r, 18, "Earth", "Mars")),
+
+                step("Check: a small, nearly full Venus", """
+                        Through a telescope, Venus looks **small** and almost **fully lit**. A, B and C mark three
+                        places on its orbit.
+                        """)
+                .reviews("What does Venus look like in a telescope?")
+                .unit(AU).symbols(18)
+                .cam(() -> sunGoal(0, 0, 0, 1.3 * AU, 5, 0))
+                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, false); host.goToUTC(2026, 6, 1, 0, 0); host.setTime(0); })
+                .quiz("Where is Venus?", 2,
+                      "At C, beyond the Sun. From there its sunlit side faces us, and it looks small because it is far away.",
+                      "Between Earth and the Sun (A)", "Beside the Sun (B)", "Beyond the Sun (C)")
+                .why("From A its dark side would face us, and it would look big because it is close.",
+                     "From B we would see it about half lit.",
+                     null)
+                .scene((r, hud, t) -> {
+                    double[] e = norm(scaleV(pos(host.state("Earth")), 1 / AU));
+                    double lon = Math.atan2(e[1], e[0]), q = 0.723;
+                    double[] off = {Math.toRadians(8), Math.toRadians(62), Math.toRadians(168)};
+                    double[][] ring = new double[120][];
+                    for (int i = 0; i < 120; i++) ring[i] = v(q * Math.cos(2 * Math.PI * i / 120), q * Math.sin(2 * Math.PI * i / 120), 0);
+                    r.polyline(ring, true, alpha(planetColor("Venus"), 170), 1.8f, false);
+                    for (int i = 0; i < 3; i++) {
+                        double[] p = v(q * Math.cos(lon + off[i]), q * Math.sin(lon + off[i]), 0);
+                        r.dot(p, 9, planetColor("Venus"));
+                        r.label(p, "ABC".substring(i, i + 1), SUN_C, 20f, 0, -26);
+                    }
+                    names(r, 18, "Earth");
                 }));
 
-        s.add(step("Check: when Mars goes backward", """
-                Mars drifts backward against the stars for about two months every 26 months.
-                """)
-                .reviews("Earth overtakes Mars")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Earth", "Mars"); host.setOrbits(true, true); host.setTime(0);
-                    camGoal = new double[]{0, 0, 2.3 * AU, 8, 0};
-                })
-                .quiz("When does Mars look to move backward?", 0,
-                      "Retrograde motion happens around opposition, when the faster Earth catches up with Mars and "
-                    + "passes it on the inside. Our sight line then swings backward against the stars, though Mars "
-                    + "itself keeps going forward the whole time.",
-                      "Around opposition, when Earth overtakes it", "When Mars really stops and turns around",
-                      "When Mars is behind the Sun", "Every night, around midnight")
-                .why(null,
-                     "Mars never stops on its orbit: it keeps going forward the whole time. The backward drift is in our line of sight to it.",
-                     "When Mars is behind the Sun it's lost in the Sun's glare, and Earth isn't passing it. Look at where Earth is when the drift reverses.",
-                     "The nightly swing from east to west is Earth spinning. Retrograde is a slow drift against the stars that lasts weeks, about once every 26 months.")
-                .scene((r, hud, t) -> { }));
-
-        s.add(step("Check: a small, nearly full Venus", """
-                Through a telescope, Venus looks small and almost fully lit.
-                """)
-                .reviews("Venus has phases")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Venus", "Earth"); host.setOrbits(true, true); host.setTime(0);
-                    camGoal = new double[]{0, 0, 1.25 * AU, 10, 0};
-                })
-                .quiz("Where is Venus, and what does that tell us?", 1,
-                      "To show us almost all of its lit side, Venus has to be beyond the Sun, which is also why it "
-                    + "looks small: it is far away. In an Earth-centred system Venus never gets beyond the Sun, so we "
-                    + "would only see crescents. Venus goes around the Sun.",
-                      "Between the Earth and the Sun: Earth is at the centre",
-                      "On the far side of the Sun: Venus orbits the Sun",
-                      "Behind the Earth, opposite the Sun",
-                      "Close to Earth: the Moon goes around Venus")
-                .why("From between us and the Sun, Venus would turn mostly its dark side to us: a thin crescent, and a big one, since it would be close.",
+        ast101(s, passStep.exam("Does Jupiter back up too?", """
+                        Mars seems to go backward for a while about every two years. Jupiter also goes around the Sun
+                        outside Earth's orbit, and it moves even more slowly than Mars.
+                        """, null, () -> { jumpTo(OPP - 75 * DAY); host.setTime(9 * DAY); })
+                .quiz("Does Jupiter ever seem to go backward?", 1,
+                      "Earth is on the inside and moves faster, so it passes Jupiter about once a year, just as it passes Mars here. Each time, our line of sight swings backward.",
+                      "No, only Mars does that", "Yes, each time Earth passes it", "Yes, when it turns around in its orbit", "No, it is too far away")
+                .why("What makes Mars seem to back up? See if the same thing happens with Jupiter.",
                      null,
-                     "Venus is never seen opposite the Sun: it always stays within about 47° of it in our sky.",
-                     "Venus has no moon, and a moon wouldn't light it anyway. Its phase depends on where Venus is relative to the Sun and to us.")
-                .scene((r, hud, t) -> { }));
+                     "No planet turns around in its orbit. They always go the same way around the Sun.",
+                     "Jupiter's loops are smaller, but they are there. Think about what Earth does."));
+    }
+    /** Venus's trip from one pass behind the Sun to the next. */
+    static final double VENUS0 = secondsOf(2026, 1, 20, 0, 0), VENUS_SPAN = 560 * DAY;
 
+    LessonStudio.LessonDef build() {
+        List<LessonStudio.Step> s = new ArrayList<>();
+
+        guided(s);
         return new LessonStudio.LessonDef("Beginner", "Mars Goes Backwards",
                 "Retrograde motion and the phases of Venus",
                 "Watch the real Mars loop backward against the stars around its 2027 opposition, see from "

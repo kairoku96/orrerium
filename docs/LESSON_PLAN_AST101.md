@@ -1,44 +1,82 @@
 # Lesson Plan: AST101 in the Lesson Studio
 
 Source: AST101 *Exploring the Solar System* (UTM, Dr. Lea Hirsch), slides for Days 1–33 and the final
-review. AST101 is the non-specialist course, so its bundle keeps the conceptual steps and drops the
-ones that lean on equations the course doesn't teach (radians, solid angle, RA/Dec and sidereal time,
-magnitudes, parsecs, intensity integrals, interferometry).
+review. AST101 is the non-specialist course, so its lessons leave out what the course doesn't teach
+(radians, solid angle, RA/Dec and sidereal time, magnitudes, parsecs, intensity integrals, interferometry).
 
-The bundle reuses the AST221 lessons and adds five of its own (Moon phases, retrograde Mars, light travel
-time, Jupiter's moons, Kirkwood gaps). A lesson whose kept steps change its focus gets a new title,
-subtitle and blurb for AST101 (Stellar Parallax, Spectral Lines, Luminosity & Flux). The bundle is defined
-in `LessonStudio.COURSES`, and every step is named by its title. A title that matches no step stops the
-app at start-up, so renaming a step can't silently drop it from a course. A step marked
-`.only("AST101")` is one course's own version of a shared step: same title, so the course picks it by
-name, and the other course keeps its version (`.only("AST221")`). AST101's angular-size steps use this
-to stay in degrees.
+All fifteen lessons use the guided layout described below, with steps written for this course. Ten of the
+lessons are shared with AST221 and five are AST101's own (Moon phases, retrograde Mars, light travel time,
+Jupiter's moons, Kirkwood gaps). In a shared lesson each course sees its own steps: AST101's come from the
+class's `guided(...)` method (`OrbitGuide` and `LightGuide` for the two lessons inside `LessonStudio.java`),
+and are added with `LessonKit.ast101(...)`, which marks them guided and `.only("AST101")`. The bundle is
+defined in `LessonStudio.COURSES`, where the `GUIDED` filter keeps exactly those steps.
 
 Two step options help a first-time reader: `.watch(point)` pulses rings on the thing a step's hint names
 as the step opens, and `.reviews("step title")` puts a "Reviews step N … go back" link under a check.
 
 ## The bundle, in course order
 
-| # | Lesson (AST101 title) | Slide days | Steps kept |
+| # | Lesson (AST101 title) | Slide days | Steps |
 | - | --- | --- | --- |
-| 1 | How Big Does It Look? | 3 (angles; the Sun and Moon) | Angular size · Same angle, different sizes · A planet's tiny disc · Check: the Moon's angular size (AST101's own degrees-only versions, with the hand at arm's length, total vs annular eclipses and field-of-view stops) |
-| 2 | How Far Is Light? (new) | 3–4 (scale, light travel time) | Light takes time · Shrink it to a grapefruit · Check: if the Sun went dark · Check: talking to a spacecraft at Neptune |
-| 3 | Reading the Sky | 5 (the local sky) | Altitude and azimuth · The pole star sits at your latitude · Check: reading altitude and azimuth · Check: the pole star in Reykjavík (AST101-only checks) |
-| 4 | Moon Phases and Eclipses (new) | 7 (phases, synchronous rotation, eclipses) | Phases: the Moon is always half lit · The same face, always · Why not an eclipse every month? · Check: a first-quarter Moon · Check: eclipses and phases |
-| 5 | Orbits That Stretch | 6 (seasons), 9–11 (Kepler, energy) | all 9, including the seasons check AST221 hides |
-| 6 | Mars Goes Backwards (new) | 9 (retrograde motion, phases of Venus, geocentric vs heliocentric) | Mars goes backwards · Earth overtakes Mars · Venus has phases · Check: when Mars goes backward · Check: a small, nearly full Venus |
-| 7 | **Stellar Parallax** | 9 (Tycho's search for parallax) | Parallax: Earth's orbit as a baseline (AST101's own version: no parsec; distance in light-years, set against what Tycho could measure) · Check: a star twice as far · Check: why Tycho saw no shift |
-| 8 | Weighing the Solar System | 10 (Newton's version of Kepler III) | all 7 |
-| 9 | **Luminosity & Flux** | 22 (light spreads out with distance) | Luminosity · Gaussian bubble · Flux · Check: moving Earth out · Check: a bigger bubble |
-| 10 | Hot Bodies Glow | 13 (thermal light), 22 (planet temperatures, albedo), 32 (habitable zone) | Blackbody · Stefan–Boltzmann · How warm is each planet? · Mars's seasons of distance · Around a different star · Check: the Sun's colour |
-| 11 | **Spectral Lines** | 14 (atoms and spectra) | Where absorption lines come from · Check: why only certain colours? · Check: a fingerprint · Check: the strongest hydrogen lines (AST101-only checks) |
-| 12 | Telescope Power | 15 (collecting area, resolution), 17 (seeing, AO) | A bigger bucket for light · Check: a 1-second exposure · Diffraction and seeing · Check: resolving the binary (AST101's own versions of all but the exposure check: light as "times too faint for your eye" instead of magnitudes, resolution in arcseconds instead of radians) |
-| 13 | Jupiter's Moons in Step (new) | 25–27 (the Io–Europa–Ganymede resonance) | Four moons, four clocks · In step: 1 : 2 : 4 · Check: Ganymede's year · Check: the fastest moon |
-| 14 | Gaps in the Asteroid Belt (new) | 28 (asteroid belt, Kirkwood gaps) | Gaps in the asteroid belt · Why the gaps? A rhythm with Jupiter · Check: where is the 2:1 gap? · Check: an empty orbit (877,256 real asteroids from the JPL Small-Body Database, `tools.FetchAsteroids`) |
-| 15 | The Sun Wobbles Too | 11 (centre of mass), 30–31 (exoplanet detection) | The Sun orbits too · Radial velocity · Transits and eclipses · Check: which star is heavier? |
+| 1 | How Big Does It Look? | 3 (angles; the Sun and Moon) | How can the Moon hide the whole Sun? · Why do some eclipses leave a ring? · How big does Jupiter look to your eye? · Check: the Moon's angular size |
+| 2 | How Far Is Light? (new) | 3–4 (scale, light travel time) | How long does sunlight take to reach us? · How empty is the Solar System? · Check: if the Sun went dark · Check: talking to a spacecraft at Neptune |
+| 3 | Reading the Sky | 5 (the local sky) | How do you tell a friend where to look? · Why does the pole star show your latitude? · Check: reading altitude and azimuth · Check: the pole star in Reykjavík |
+| 4 | Moon Phases and Eclipses (new) | 7 (phases, synchronous rotation, eclipses) | Why does the Moon change shape? · Why does the dark part of the Moon glow? · Why do we always see the same face? · Why isn't there an eclipse every month? · What happens when the Moon enters Earth's shadow? · Check: a first-quarter Moon · Check: what makes a crescent? · Check: eclipses and phases |
+| 5 | Orbits That Stretch | 6 (seasons), 9–11 (Kepler, energy) | What shape is an orbit? · How do you describe a stretched orbit? · How close does Mercury get to the Sun? · Where does a planet move fastest? · Do all orbits look the same? · Check: where is it fastest? · Check: a new comet · Check: distance and the seasons |
+| 6 | Mars Goes Backwards (new) | 9 (retrograde motion, phases of Venus, geocentric vs heliocentric) | What path does Mars take across the stars? · Why does Mars seem to back up? · What does Venus look like in a telescope? · Check: when Mars goes backward · Check: a small, nearly full Venus |
+| 7 | **Stellar Parallax** | 9 (Tycho's search for parallax) | How does a nearby star shift? · Do farther stars shift more or less? · Check: a star twice as far · Check: why Tycho saw no shift |
+| 8 | Weighing the Solar System | 10 (Newton's version of Kepler III) | How long is a year on Jupiter? · What keeps Earth in its orbit? · How can you weigh Jupiter? · What do Pluto and its moon go around? · What if the Sun were heavier? · Check: a planet four times as far · Check: a heavier host star |
+| 9 | **Luminosity & Flux** | 22 (light spreads out with distance) | How much power does the Sun give off? · Does a bigger bubble catch more light? · Why is sunlight weaker farther out? · Check: moving Earth out · Check: what changes? |
+| 10 | Hot Bodies Glow | 13 (thermal light), 22 (planet temperatures, albedo), 32 (habitable zone) | What does a star's colour tell you? · How much brighter is a hotter star? · Which planet is the hottest? · Does Mars get warmer when it is closer? · Where could another Earth be? · Check: a red star and a blue star · Check: hotter than Mercury |
+| 11 | **Spectral Lines** | 14 (atoms and spectra) | How does an atom take light away? · How do we know what stars are made of? · Which stars show hydrogen best? · Check: why only certain colours? · Check: a fingerprint · Check: the strongest hydrogen lines |
+| 12 | Telescope Power | 15 (collecting area, resolution), 17 (seeing, AO) | Why do we build such big telescopes? · How do telescopes see fine detail? · Why put telescopes on mountains and in space? · Check: a bigger mirror · Check: the sharpest view |
+| 13 | Jupiter's Moons in Step (new) | 25–27 (the Io–Europa–Ganymede resonance) | Which moon goes around fastest? · What rhythm do the moons keep? · Check: Ganymede's trip · Check: the fastest moon |
+| 14 | Gaps in the Asteroid Belt (new) | 28 (asteroid belt, Kirkwood gaps) | Is the asteroid belt evenly filled? · What made the gaps? · Check: in step with Jupiter · Check: an empty orbit |
+| 15 | The Sun Wobbles Too | 11 (centre of mass), 30–31 (exoplanet detection) | Does the Sun stay still? · How can we find a planet we can't see? · What if a planet crosses its star? · Check: which star is heavier? · Check: a star that blinks |
 
-The steps AST221 hides as beyond its slides (seasons, planet temperatures, Mars's distance, the habitable
-zone) are in AST101's slides, so this bundle shows them.
+Seasons, planet temperatures, Mars's distance and the habitable zone are in AST101's slides, so this bundle
+covers them. AST221 hides its own versions as beyond its slides.
+
+## The guided layout
+
+Every AST101 lesson uses a layout made for first-year students (`Step.guided()` in `LessonStudio.java`).
+A step's title is a question, and its panel holds, in order:
+
+1. a lead of one to three sentences,
+2. **Predict first** (`predict`): a guess before the answer, which then plays as a demonstration in the scene,
+3. **Try it** (`tryIt`): one thing to do, in the same card as its controls,
+4. **Key idea** (`key`): one or two sentences to remember, shown once a prediction is made (or on request),
+5. **Tell me more** (`more`) and **Show the maths** (`maths`), folded away.
+
+Its scenes link two views of the same moment, such as the Moon's place in its orbit and its face seen from
+Earth. `Step.enlarge("Earth", ...)` draws a planet and its moons too big to be seen at true distances; only the
+discs grow, and the scene must say so (`hud.note`). `Step.symbols(px)` does the same for planets drawn as
+symbols, and `hud.stage(...)` puts a drawing that is the main picture in the middle of the view. Scenes write
+their own names at 14 px, so the simulation's small ones are off. Readouts show "?" for anything that would
+give the answer away while `predict.open()`, and `LessonChecksTest` keeps the texts short. `was("old title")` keeps the progress of a renamed step.
+
+## Study tools
+
+The words are in `StudyGuide.java`, the pages in `StudyPages.java`; `LessonStudio.java` runs them. AST221 has none
+of this.
+
+- **Goals** (`StudyGuide.goals`): two or three things a student can do after a lesson, on its tile in the list.
+- **Recap**: opens after a lesson's last step, or from its tile. It is made from the steps themselves (`key`, the
+  checks and the glossary), so there is nothing extra to write. The pictures are taken as the student leaves each
+  step and last until the app closes.
+- **Glossary** (`StudyGuide.TERMS`): meanings of 25 words or fewer. Every word a guided step marks with `{k:...}` must
+  be there. "See it in lesson N" goes to the first step that marks the word or sets it in bold, else the first that
+  uses it. A word can be clicked where a step marks it, and at its first use in any later step; `everyday(...)` words
+  (focus, seeing) only where they are marked. Questions have no clickable words, so a meaning can't give one away.
+- **Practise what I missed**: the questions whose first pick was wrong, on their own scenes. Getting one right first
+  time takes it off the list.
+- **Exam review**: ten questions from ten lessons, always including the lessons with a missed question. Each lesson
+  has one question that is asked only here, written with
+  `someStep.exam(title, lead, setUp, show).quiz(...).why(...)`. It uses that step's scene with the answer still
+  hidden, and `show` plays once it is solved. It should use the step's idea in a new situation, not repeat its
+  prediction or check.
+
+`StudyGuideTest` checks all of this. When you add a step or a lesson, give it goals, glossary words and an exam question.
 
 ## AST101 topics with no lesson yet
 

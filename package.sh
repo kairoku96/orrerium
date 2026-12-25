@@ -8,13 +8,15 @@
 #
 # Usage:  ./package.sh               the app and its installer(s)    (macOS, or Windows in Git Bash)
 #         ./package.sh --app-image   stop after the app (on Linux too)
+#         ./package.sh --version     print the version it would build
 #
 # Environment (all optional):
 #   JAVA_HOME            JDK 22+ with jlink/jpackage (default: /usr/libexec/java_home -v 24+, else PATH)
 #   JOGL_DIR             folder with jogl-all.jar + jogl-all-natives-<platform>.jar
 #   GLUEGEN_DIR          folder with gluegen-rt.jar + gluegen-rt-natives-<platform>.jar
 #                        (default for both: build/jogamp, downloaded from jogamp.org (v2.6.0) if missing)
-#   APP_VERSION          bundle version, numbers only, first one > 0 (default 1.1.0)
+#   APP_VERSION          bundle version, numbers only, first one > 0
+#                        (default: the newest released version in CHANGELOG.md)
 #   APP_ID               bundle identifier (default io.github.kairoku96.orrerium)
 #   MAC_SIGN_IDENTITY    "Developer ID Application: Name (TEAMID)": sign the app and the .dmg with
 #                        the hardened runtime. Unset: ad-hoc signature (Gatekeeper will warn, see README).
@@ -24,7 +26,7 @@
 set -eo pipefail
 
 APP_NAME="Orrerium"
-APP_VERSION="${APP_VERSION:-1.1.0}"
+APP_VERSION="${APP_VERSION:-$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$(dirname "$0")/CHANGELOG.md" | head -n 1)}"
 APP_ID="${APP_ID:-io.github.kairoku96.orrerium}"
 VENDOR="Ethan Lin"
 MAIN_CLASS="SolarSystemSimulation"
@@ -38,8 +40,9 @@ WIN_UPGRADE_UUID="2b42913f-6cea-4295-bcc3-db71b3fd75f9"
 APP_IMAGE_ONLY=0
 case "${1:-}" in
     --app-image) APP_IMAGE_ONLY=1 ;;
+    --version) echo "$APP_VERSION"; exit 0 ;;
     "") ;;
-    *) echo "usage: $0 [--app-image]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--app-image | --version]" >&2; exit 2 ;;
 esac
 
 say()  { printf '\033[36m==> %s\033[0m\n' "$*"; }
@@ -146,7 +149,7 @@ done
 find "$UNPACK/natives/$NATIVES" -type f -exec cp {} "$INPUT/natives/" \;
 [ -n "$(ls -A "$INPUT/natives")" ] || die "no $NATIVES natives found in the JOGL jars"
 cp -R assets "$INPUT/assets"
-cp LICENSE "$INPUT/"
+cp LICENSE CHANGELOG.md "$INPUT/"      # the changelog is the app's What's new window
 
 # ---- Icon --------------------------------------------------------------------------------------
 # packaging/macos/Orrerium.icns if present; else build one from the ray-traced Saturn in
@@ -234,6 +237,12 @@ if [ "$OS" = mac ]; then
     codesign --verify --deep --strict "$APP"
 fi
 
+# Tells the updater (src/Updater.java) this copy is a plain folder, whose files it replaces itself.
+# The installed copy goes without it: that one is updated by running the new installer.
+PORTABLE="$APP/portable.txt"
+mark_portable() { echo "This is the portable copy of $APP_NAME. Keep this file: updates look for it." > "$PORTABLE"; }
+if [ "$OS" = windows ]; then mark_portable; fi
+
 # Launch the packaged app the way Finder or a shortcut does (working directory elsewhere) in its
 # self-test mode: assets found through $APPDIR, JOGL natives loaded from the app, bundled runtime
 # used. Piped through cat so the Windows launcher (a GUI program, no console) still reports here.
@@ -251,6 +260,7 @@ if [ "$OS" = windows ]; then
     # A per-user install (no administrator prompt) into %LOCALAPPDATA%\Programs, with Start-menu
     # and desktop shortcuts; a later version with the same upgrade code replaces it.
     say "jpackage --type exe"
+    rm "$PORTABLE"
     "$JBIN/jpackage" --type exe --dest "$DIST" --app-image "$APP" \
         --name "$APP_NAME" --app-version "$APP_VERSION" --vendor "$VENDOR" \
         --description "Solar-system simulator with built-in astronomy lessons" \
@@ -260,6 +270,7 @@ if [ "$OS" = windows ]; then
         || die "jpackage could not build the installer: it needs the WiX Toolset (v3.14, or v4+ with JDK 24+)"
     EXE="$DIST/$APP_NAME-$APP_VERSION-setup.exe"
     mv "$DIST/$APP_NAME-$APP_VERSION.exe" "$EXE"
+    mark_portable
     say "done: $EXE"
     say "      $ZIP"
     exit 0

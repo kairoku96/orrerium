@@ -138,7 +138,7 @@ final class TelescopeLesson extends LessonKit {
 
     /** The pair as the telescope images it, square-root stretched, with the profile through both stars. */
     void imageInset(Graphics2D g, Rectangle b) { imageInset(g, b, false); }
-    /** ... with the scale bar in plain arcseconds when {@code plain} (AST101). */
+    /** ... or just the picture when {@code plain} (AST101). */
     void imageInset(Graphics2D g, Rectangle b, boolean plain) {
         double[] pr = pair();
         double sep = pr[0], pa = Math.toRadians(pr[1]), ratio = pr[2];
@@ -168,6 +168,7 @@ final class TelescopeLesson extends LessonKit {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         g.drawImage(img, x0, y0, side, side, null);
         if (oldI != null) g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
+        if (plain) return;
         // Profile through both stars (linear intensity), drawn over the bottom of the image.
         Path2D.Double prof = new Path2D.Double();
         for (int i = 0; i <= 200; i++) {
@@ -185,7 +186,7 @@ final class TelescopeLesson extends LessonKit {
         double barPx = side * bar / fieldArc;
         g.setStroke(new BasicStroke(1.5f));
         g.draw(new Line2D.Double(x0 + 6, y0 + side + 12, x0 + 6 + barPx, y0 + side + 12));
-        g.drawString(plain ? arcsec(bar) : angle(bar), (float) (x0 + 10 + barPx), (float) (y0 + side + 16));
+        g.drawString(angle(bar), (float) (x0 + 10 + barPx), (float) (y0 + side + 16));
         g.setFont(LessonStudio.uiFont(Font.BOLD, 11.5f));
         boolean res = resolved(sep, ratio);
         g.setColor(res ? GREEN : PERI_C);
@@ -234,6 +235,273 @@ final class TelescopeLesson extends LessonKit {
         g.setColor(DIM);
         g.drawString("1 m mirror", (float) (cx - R + 4), (float) (cy + R + 14));
         g.drawString("1 cm pupil (the dot)", (float) (cx + 6), (float) (cy - 6));
+    }
+
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step bucketStep, detailStep, airStep;
+    double logTo = Double.NaN;             // where the mirror is growing to
+    void tick(double dt) {
+        if (!Double.isNaN(logTo)) { logD = LessonStudio.ease(logD, logTo, dt, 1.8); if (Math.abs(logD - logTo) < 0.004) { logD = logTo; logTo = Double.NaN; } }
+    }
+    static String wide(double mm) { return mm < 20 ? String.format("%.0f mm", mm) : mm < 1000 ? String.format("%.0f cm", mm / 10) : String.format("%.1f m", mm / 1000); }
+    static String times(double x) { return x < 10 ? String.format("%.1f times", x) : String.format("%,.0f times", x < 1000 ? x : Math.round(x / 100) * 100.0); }
+
+    void mirror(LessonStudio.Controls c, double minMm) {
+        c.slider("Width of the mirror", Math.log10(minMm), 4, () -> logD, x -> { logD = x; logTo = Double.NaN; }, x -> wide(Math.pow(10, x)) + (Math.pow(10, x) < 7.5 ? " (your eye)" : ""));
+    }
+
+    /** The eye's pupil inside the mirror, to scale. */
+    void bucketInset(Graphics2D g, Rectangle b) {
+        double R = Math.min(b.width, b.height) / 2.0 - 20, cx = b.getCenterX(), cy = b.getCenterY() - 8, D = apertureMm();
+        double m = D < 40 ? R * D / 40 : R, e = m * EYE_MM / D;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx - m * 0.3, cy - m * 0.3), (float) Math.max(1, 1.4 * m), new float[]{0f, 1f},
+                new Color[]{new Color(190, 220, 255), new Color(70, 110, 170)}));
+        g.fill(new Ellipse2D.Double(cx - m, cy - m, 2 * m, 2 * m));
+        g.setColor(new Color(20, 16, 30));
+        g.fill(new Ellipse2D.Double(cx - e, cy - e, 2 * e, 2 * e));
+        g.setColor(SUN_C);
+        g.setStroke(new BasicStroke(1.5f));
+        g.draw(new Ellipse2D.Double(cx - e, cy - e, 2 * e, 2 * e));
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+        String t = e < 1.5 ? "your eye: too small to see here" : "ring: your eye's opening";
+        g.drawString(t, (float) (cx - g.getFontMetrics().stringWidth(t) / 2.0), (float) b.getMaxY() - 6);
+    }
+
+    /** What the telescope sees of Pluto and Charon, large, with a plain verdict. */
+    void seenInset(Graphics2D g, Rectangle b) {
+        int side = Math.min(b.width, b.height - 30);
+        double x0 = b.x + (b.width - side) / 2.0;
+        imageInset(g, new Rectangle((int) x0, b.y, side, side + 46), true);
+        double[] p = pair();
+        boolean two = resolved(p[0], p[2]);
+        if (two) {
+            double pa = Math.toRadians(p[1]), k = side * p[0] / Math.max(4 * p[0], 3 * imageFwhm()) / 2;
+            for (int i = 0; i < 2; i++) {
+                double u = i == 0 ? -k : k, x = x0 + side / 2.0 - u * Math.sin(pa), y = b.y + side / 2.0 - u * Math.cos(pa);
+                g.setFont(LessonStudio.uiFont(Font.BOLD, 14f));
+                g.setColor(i == 0 ? SUN_C : VIOLET);
+                String n = i == 0 ? "Pluto" : "Charon";
+                g.drawString(n, (float) (x - g.getFontMetrics().stringWidth(n) / 2.0), (float) (y + side * 0.12));
+            }
+        }
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 15f));
+        g.setColor(two ? GREEN : PERI_C);
+        String t = two ? "We can see two worlds" : "Blurred into one";
+        g.drawString(t, (float) (b.getCenterX() - g.getFontMetrics().stringWidth(t) / 2.0), (float) b.getMaxY() - 8);
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        Runnable neptune = () -> {
+            host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
+            host.goToUTC(2026, 9, 22, 3, 0);
+            host.setTime(0);
+            host.skyLayers(false, false, true, true); host.skyBodyNames(false);
+        };
+        Runnable pluto = () -> {
+            host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
+            host.goToUTC(2026, 9, 22, 1, 0);
+            host.setTime(0);
+            host.skyLayers(false, false, false, true); host.skyBodyNames(false);
+            host.skyNorthUp(true);
+            target = 0; band = 0;
+        };
+        bucketStep = step("Why do we build such big telescopes?", """
+                This is the evening sky over Mississauga. **Neptune** is in the ring, but it is 13 times too faint
+                for your eye. A telescope's mirror works like a **bucket that catches light**.
+                """)
+                .was("A bigger bucket for light")
+                .predict("Make the mirror twice as wide. How much more light does it catch?", 1,
+                        "**4 times.** It is twice as wide **and** twice as high, so its area is 4 times bigger.",
+                        () -> { field = 0; logD = Math.log10(EYE_MM); logTo = 2; },
+                        "2 times", "4 times", "8 times")
+                .tryIt("Widen the mirror until Neptune appears. Then zoom in and hunt for its moon **Triton**.")
+                .key("A bigger mirror catches more light, so it shows fainter things. **Twice as wide catches 4 times the light.**")
+                .more("""
+                        In the dark, the opening in your eye is about 7 mm wide. A 10-metre telescope catches about two
+                        million times more light.
+
+                        Catching light matters more than magnifying. Magnify a faint blur and you get only a bigger
+                        faint blur.
+
+                        Neptune was found with a telescope in 1846. No one can see it with the eye alone.
+                        """, () -> logTo = 2)
+                .maths("""
+                        $ light caught = (mirror's width / 7 mm)² × your eye
+
+                        A 70 mm telescope: (70 / 7)² = **100 times** your eye. A 1-metre telescope: about 20,000 times.
+                        """)
+                .watch(() -> host.skyEnu("Neptune"))
+                .sky("Neptune", () -> field == 0 ? new double[]{-6, 3, 26} : new double[]{0, 0, 0.012})
+                .enter(() -> { neptune.run(); logD = Math.log10(EYE_MM); logTo = Double.NaN; field = 0; host.skyOptics(CITY_LIMIT, apertureMm(), null); })
+                .live(() -> {
+                    host.skyOptics(CITY_LIMIT, apertureMm(), null);
+                    if (field == 1 && Double.isNaN(logTo) && host.skyBody("Neptune")[4] >= host.skyLimit()) field = 0;   // nothing to zoom in on
+                })
+                .controls(c -> {
+                    mirror(c, 7);
+                    c.choices("View", new String[]{"The sky", "Zoom in on Neptune"}, () -> field, k -> {
+                        field = k;
+                        if (k == 1 && apertureMm() < 100) logTo = 2;         // zooming in takes a telescope
+                    });
+                })
+                .scene((r, hud, t) -> {
+                    double lim = host.skyLimit();
+                    boolean n = host.skyBody("Neptune")[4] < lim, tr = host.skyBody("Triton")[4] < lim;
+                    if (field == 0) {
+                        r.ring(host.skyEnu("Neptune"), 15, n ? GREEN : DIM, 2.4f);
+                        r.label(host.skyEnu("Neptune"), n ? "Neptune" : "Neptune is here", n ? GREEN : INK, 14f, 0, 30);
+                        r.label(host.skyEnu("Saturn"), "Saturn", SUN_C, 14f, 0, 24);
+                    } else {
+                        r.label(host.skyEnu("Neptune"), "Neptune", n ? GREEN : INK, 14f, 0, 74);
+                        r.ring(host.skyEnu("Triton"), 15, tr ? GREEN : DIM, 2.4f);
+                        r.label(host.skyEnu("Triton"), tr ? "Triton" : "Triton is here", tr ? GREEN : INK, 14f, 0, 30);
+                    }
+                    double gain = sq(apertureMm() / EYE_MM);
+                    hud.title("Your telescope", ACCENT);
+                    hud.row("light caught", gain < 1.05 ? "same as your eye" : times(gain) + " your eye", ACCENT);
+                    hud.row("Neptune", n ? "you can see it" : "too faint", n ? GREEN : PERI_C);
+                    hud.row("Triton", tr ? "you can see it" : "too faint", tr ? GREEN : PERI_C);
+                    hud.inset("Mirror and eye, to scale", 210, 200, this::bucketInset);
+                });
+
+        java.util.function.Supplier<double[]> close = () -> new double[]{0, 0, 2.3 / 3600};
+        detailStep = step("How do telescopes see fine detail?", """
+                This is **Pluto and its moon Charon**, up close. The box shows what your telescope in space sees. With
+                a small mirror, the two worlds blur into one.
+                """)
+                .predict("What would let the telescope see two separate worlds?", 1,
+                        "A wider mirror. Light is a wave, and it spreads out a little at the edge of a mirror. A wider one spreads it less.",
+                        () -> logTo = Math.log10(600),
+                        "A longer look", "A wider mirror", "More magnification")
+                .tryIt("How wide must the mirror be to split them? Try again in **infrared** light. What changes?")
+                .key("A wider mirror sees finer detail. This limit is called the telescope's {k:resolution}, and more magnifying can't beat it.")
+                .more("""
+                        Even a perfect telescope shows a star as a small blob, not a point. The size of the blob is the
+                        {k:diffraction limit}.
+
+                        Infrared light has longer waves than visible light, so it blurs more. That is one reason the
+                        James Webb telescope's mirror is 6.5 metres wide.
+
+                        Tonight Pluto and Charon are less than 1 arcsecond apart. That is a coin seen from 5 km away.
+                        """)
+                .maths("""
+                        $ finest detail ≈ 0.25″ × wavelength (µm) / mirror width (m)
+
+                        Hubble has a 2.4 m mirror. In visible light (0.55 µm): 0.25″ × 0.55 / 2.4 = **0.06″**.
+                        """)
+                .sky("Pluto", close)
+                .enter(() -> { pluto.run(); site = 0; rho = 0; logD = Math.log10(100); logTo = Double.NaN; })
+                .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); })
+                .controls(c -> {
+                    mirror(c, 60);
+                    c.choices("Light", new String[]{"Visible", "Infrared"}, () -> band, k -> band = k);
+                })
+                .scene((r, hud, t) -> {
+                    hud.title("Your telescope in space", ACCENT);
+                    hud.row("mirror", wide(apertureMm()));
+                    hud.row("finest detail it can see", arcsec(rayleigh()), ACCENT);
+                    hud.row("Pluto to Charon", arcsec(pair()[0]), SUN_C);
+                    hud.stage("What your telescope sees", 470, 500, this::seenInset);
+                });
+
+        airStep = step("Why put telescopes on mountains and in space?", """
+                Here are Pluto and Charon again. Your telescope is now **on the ground in Mississauga**, with a big
+                2.4-metre mirror. It still can't tell them apart!
+                """)
+                .was("Diffraction and seeing")
+                .predict("Why does it help to put a telescope in space?", 2,
+                        "There is no air in the way. Moving air bends the light and blurs the picture. It also makes stars twinkle.",
+                        () -> { site = 0; rho = 0; },
+                        "It is closer to the stars", "It is colder there", "There is no air to blur the view")
+                .tryIt("Move the telescope to each place. Which ones can split the two worlds?")
+                .key("Moving air blurs our view. Telescopes do best **above the air**: on high mountains, or in space.")
+                .more("""
+                        Space isn't really closer to the stars. Hubble is only 500 km up, and the nearest star is 40
+                        trillion km away.
+
+                        The blur from the air is called {k:seeing}. A bigger mirror on the ground catches more light,
+                        but the air still blurs it.
+
+                        {k:Adaptive optics} fights back. A mirror that bends hundreds of times a second undoes much of
+                        the blur. It works best in infrared light.
+                        """)
+                .sky("Pluto", close)
+                .enter(() -> { pluto.run(); site = 1; rho = SITE_RHO[1]; logD = Math.log10(2400); logTo = Double.NaN; })
+                .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); rho = SITE_RHO[site]; })
+                .controls(c -> {
+                    c.choices("Put the telescope", new String[]{"In space", "Mississauga", "Mountain (Mauna Kea)", "Mountain + adaptive optics"}, () -> site, k -> { site = k; rho = SITE_RHO[k]; band = k == 3 ? 1 : 0; });
+                    mirror(c, 100);
+                })
+                .scene((r, hud, t) -> {
+                    hud.title(new String[]{"In space", "Mississauga", "On Mauna Kea, 4,200 m up", "Mauna Kea + adaptive optics"}[site], ACCENT);
+                    hud.row("mirror", wide(apertureMm()));
+                    hud.row("blur from the air", seeing() == 0 ? "none" : arcsec(seeing()) + (site == 3 ? ", mostly undone" : ""), site == 0 || site == 3 ? GREEN : PERI_C);
+                    hud.row("Pluto to Charon", arcsec(pair()[0]), SUN_C);
+                    if (site == 3) hud.row("light used", "infrared");
+                    hud.stage("What your telescope sees", 470, 500, this::seenInset);
+                });
+
+        ast101(s, bucketStep, detailStep, airStep,
+                step("Check: a bigger mirror", """
+                        One telescope has a mirror 1 metre wide. Another has a mirror **10 metres** wide.
+                        """)
+                .reviews("Why do we build such big telescopes?")
+                .sky("Neptune", () -> new double[]{-6, 3, 26})
+                .enter(() -> { neptune.run(); host.skyOptics(CITY_LIMIT, 1000, null); })
+                .quiz("How much more light does the 10-metre mirror catch?", 2,
+                      "It is 10 times as wide and 10 times as high, so its area is 10 × 10 = 100 times bigger.",
+                      "10 times", "20 times", "100 times", "1,000 times")
+                .why("That is how much **wider** it is. Light falls on the whole area.",
+                     "Multiply the width and the height: both are 10 times bigger.",
+                     null,
+                     "The area grows with width × height, which is 10 × 10.")
+                .scene((r, hud, t) -> hud.inset("The two mirrors, to scale", 230, 210, (g, b) -> {
+                    double R = Math.min(b.width, b.height) / 2.0 - 18, cx = b.getCenterX(), cy = b.getCenterY() - 8;
+                    g.setColor(new Color(110, 155, 215));
+                    g.fill(new Ellipse2D.Double(cx - R, cy - R, 2 * R, 2 * R));
+                    g.setColor(SUN_C);
+                    g.fill(new Ellipse2D.Double(cx - R / 10, cy - R / 10, R / 5, R / 5));
+                    g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+                    String t1 = "yellow: 1 m    blue: 10 m";
+                    g.drawString(t1, (float) (cx - g.getFontMetrics().stringWidth(t1) / 2.0), (float) b.getMaxY() - 5);
+                })),
+
+                step("Check: the sharpest view", """
+                        You want to see two stars that are **very close together** as two separate points. You use visible
+                        light.
+                        """)
+                .reviews("Why put telescopes on mountains and in space?")
+                .sky("Pluto", close)
+                .enter(() -> { pluto.run(); site = 1; rho = SITE_RHO[1]; logD = Math.log10(100); logTo = Double.NaN; })
+                .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); })
+                .quiz("Which telescope gives the sharpest view?", 3,
+                      "A wide mirror can see fine detail, and in space no air blurs it.",
+                      "A small telescope in Mississauga", "A big telescope in Mississauga", "A small telescope in space", "A big telescope in space")
+                .why("It has both problems: a small mirror, and air that blurs.",
+                     "The air blurs the view, however big the mirror is.",
+                     "There is no air, but a small mirror can't see fine detail.",
+                     null)
+                .scene((r, hud, t) -> hud.stage("Two close stars, blurred", 430, 460, (g, b) -> {
+                    int side = Math.min(b.width, b.height - 30);
+                    imageInset(g, new Rectangle(b.x + (b.width - side) / 2, b.y, side, side + 46), true);
+                    g.setFont(LessonStudio.uiFont(Font.BOLD, 15f));
+                    g.setColor(PERI_C);
+                    String t1 = "Which telescope could split them?";
+                    g.drawString(t1, (float) (b.getCenterX() - g.getFontMetrics().stringWidth(t1) / 2.0), (float) b.getMaxY() - 8);
+                })));
+
+        ast101(s, detailStep.exam("Just add magnification?", """
+                        In your small telescope Pluto and its moon Charon are one blurry spot. You put in a stronger
+                        eyepiece, which magnifies the picture **10 times more**.
+                        """, null, () -> logTo = Math.log10(600))
+                .quiz("What do you see?", 1,
+                      "The blur is magnified too. The finest detail is set by the mirror's width, so only a wider mirror can split the two worlds, as it does here.",
+                      "Two separate worlds", "A bigger blurry spot", "A brighter spot", "A smaller, sharper spot")
+                .why("The detail has to be in the light the mirror gathers. What does magnifying do to a blur?",
+                     null,
+                     "The mirror catches no more light than before. It is now spread over a bigger picture.",
+                     "Magnifying makes everything bigger, and that includes the blur."));
     }
 
     LessonStudio.LessonDef build() {
@@ -294,58 +562,6 @@ final class TelescopeLesson extends LessonKit {
                 }));
 
         // AST101 leaves out magnitudes: the same sky, told as "how many times too faint for your eye".
-        s.add(step("A bigger bucket for light", """
-                A telescope's most important number is the width D of its main mirror, its
-                {k:aperture}. The mirror is a bucket for light: it collects over its area, so it
-                gathers
-
-                $ (D / 7 mm)²
-
-                times more light than the pupil of your dark-adapted eye, about 7 mm across. Twice
-                as wide catches four times the light; ten times as wide, a hundred times.
-
-                Here is the real sky over Mississauga, late on September 21, 2026. **Saturn** is
-                easy. **Neptune** is about 13 times too faint for your eye under this suburban sky,
-                and its moon **Triton** more than 2,000 times too faint.
-
-                > Open up the aperture and watch Neptune appear once the mirror gathers enough
-                light, then switch to the telescope view to hunt for Triton. (The stars here stop
-                at the faintest a dark site shows the eye, so only the planets and moons show the
-                gain.)
-                """)
-                .watch(() -> host.skyEnu("Neptune"))
-                .only("AST101")
-                .sky("Neptune", () -> field == 0 ? new double[]{-6, 3, 30} : new double[]{0, 0, 0.04})
-                .enter(() -> {
-                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
-                    host.goToUTC(2026, 9, 22, 3, 0);
-                    host.setTime(0);
-                    host.skyLayers(false, false, true, true);
-                    host.skyOptics(CITY_LIMIT, apertureMm(), null);
-                })
-                .live(() -> host.skyOptics(CITY_LIMIT, apertureMm(), null))
-                .controls(c -> {
-                    apertureSlider(c);
-                    c.choices("View", new String[]{"Wide (30°)", "Telescope"}, () -> field, k -> field = k);
-                })
-                .scene((r, hud, t) -> {
-                    double lim = host.skyLimit();
-                    double[] np = host.skyBody("Neptune"), tr = host.skyBody("Triton");
-                    r.ring(host.skyEnu("Neptune"), field == 0 ? 12 : 26, np[4] < lim ? GREEN : alpha(DIM, 160), 1.8f);
-                    if (field == 0) r.label(host.skyEnu("Neptune"), "Neptune", np[4] < lim ? GREEN : DIM, 12f, 0, 24);
-                    else r.label(host.skyEnu("Triton"), "Triton", tr[4] < lim ? GREEN : DIM, 12f, 0, 22);
-                    double gain = sq(apertureMm() / EYE_MM);
-                    hud.title("Light grasp", ACCENT);
-                    hud.row("aperture D", apertureText(apertureMm()));
-                    hud.row("light gathered vs your eye", gain < 1e4 ? String.format("%,.0f×", gain) : sci(gain, 1) + "×", ACCENT);
-                    hud.gap();
-                    for (String n : new String[]{"Saturn", "Titan", "Neptune", "Triton"}) {
-                        double m = host.skyBody(n)[4];
-                        hud.row(vis(m, lim) + "  " + n, needs(m), m < lim ? GREEN : DIM);
-                    }
-                    hud.formula("light gathered = (D / 7 mm)² × your eye");
-                }));
-
         s.add(step("Check: a 1-second exposure", """
                 From the slides. Your eye has an aperture of about **1 cm** and your brain adds up
                 photons for about **1/30 s**. A camera on a **1-m telescope** takes a **1-second**
@@ -450,109 +666,6 @@ final class TelescopeLesson extends LessonKit {
                 }));
 
         // AST101: no radians, Fried length or Strehl ratio; the sharpest angle comes straight out in arcseconds.
-        s.add(step("Diffraction and seeing", """
-                Light is a wave, so even a perfect telescope can't focus a star to a point. It
-                makes a small blob with faint rings around it. Two stars closer together than the
-                blob's size merge into one: that size is the telescope's {k:diffraction limit}, the
-                sharpest it can ever see. With λ the wavelength of the light in micrometres (µm)
-                and D the mirror's width in metres,
-
-                $ sharpest angle ≈ 0.25″ × λ (µm) / D (m)
-
-                A bigger mirror, or a shorter wavelength, sees finer detail.
-
-                On the ground the air blurs the image much more. Pockets of warm and cool air bend
-                the light by slightly different amounts, so stars twinkle and smear into a blob
-                called the {k:seeing}: about 2″ in Mississauga and 0.55″ on Mauna Kea, high above
-                most of the air. In space there is no air at all. {k:Adaptive optics} (AO) bends a
-                flexible mirror hundreds of times a second to undo the blur.
-
-                The inset is the real **Pluto and Charon** tonight (never more than 0.9″ apart), or
-                a binary star whose two stars are as far apart as Earth and the Sun, 33 light-years
-                away: 0.1″ apart.
-
-                > Change the aperture, wavelength and site. When does the blob split into two? Then
-                thin the air toward none (space), or thicken it, and watch the blur change.
-                """)
-                .only("AST101")
-                .sky("Pluto", () -> new double[]{0, 0, 0.03})
-                .enter(() -> {
-                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
-                    host.goToUTC(2026, 9, 22, 1, 0);
-                    host.setTime(0);
-                    host.skyLayers(false, false, false, true);
-                    host.skyNorthUp(true);
-                    if (logD < 2) logD = 3;
-                })
-                .live(() -> {
-                    host.skyOptics(6.5, Math.max(apertureMm(), 1500), null);
-                    host.skyAir(rho / SITE_RHO[1]);
-                })
-                .controls(c -> {
-                    c.choices("Target", new String[]{"Pluto & Charon", "Binary star (0.1″)"}, () -> target, k -> target = k);
-                    apertureSlider(c);
-                    c.choices("Wavelength", new String[]{"Visible  0.55 µm", "Infrared  2.2 µm"}, () -> band, k -> band = k);
-                    c.choices("Site", SITES, () -> site, k -> { site = k; rho = SITE_RHO[k]; });
-                    c.slider("Air density", 0, 2, () -> site == 0 ? 0 : rho, x -> { rho = x; if (site == 0 && x > 0.005) site = 1; },
-                            this::densityText);
-                })
-                .scene((r, hud, t) -> {
-                    double[] pr = pair();
-                    r.label(host.skyEnu("Pluto"), "Pluto", SUN_C, 12f, 0, 26);
-                    hud.title(target == 0 ? "Pluto and Charon tonight" : "Binary star, 0.1″ apart", ACCENT);
-                    hud.row("separation", arcsec(pr[0]), SUN_C);
-                    hud.row("mirror D  /  wavelength λ", apertureText(apertureMm()) + "  /  " + (band == 0 ? "0.55 µm" : "2.2 µm"));
-                    hud.row("sharpest possible (diffraction)", arcsec(rayleigh()), ACCENT);
-                    hud.row("blur from the air (seeing)", seeing() == 0 ? "none: no air" : arcsec(seeing()) + (site == 3 ? " before AO" : ""), ACCENT);
-                    hud.row("air density", densityText(site == 0 ? 0 : rho));
-                    hud.row("size of a star's image", arcsec(imageFwhm()));
-                    boolean res = resolved(pr[0], pr[2]);
-                    hud.row("verdict", res ? "two stars: resolved" : "one blob: not resolved", res ? GREEN : PERI_C);
-                    hud.formula("sharpest angle ≈ 0.25″ × λ (µm) / D (m)");
-                    hud.inset("What the telescope delivers", 300, 340, (g, b) -> imageInset(g, b, true));
-                }));
-
-        s.add(step("Check: resolving the binary", """
-                The binary star from the last step: two stars as far apart as Earth and the Sun,
-                33 light-years away, so **0.1″** apart. Use the image on the right to test each
-                telescope.
-                """)
-                .reviews("Diffraction and seeing")
-                .only("AST101")
-                .sky("Pluto", () -> new double[]{0, 0, 0.03})
-                .enter(() -> {
-                    host.skyPlace(UTM, UTM_LAT, UTM_LON, TORONTO);
-                    host.goToUTC(2026, 9, 22, 1, 0);
-                    host.setTime(0);
-                    host.skyLayers(false, false, false, true);
-                    host.skyNorthUp(true);
-                    target = 1;
-                    rho = SITE_RHO[site];
-                })
-                .live(() -> host.skyOptics(6.5, Math.max(apertureMm(), 1500), null))
-                .controls(c -> {
-                    apertureSlider(c);
-                    c.choices("Wavelength", new String[]{"Visible  0.55 µm", "Infrared  2.2 µm"}, () -> band, k -> band = k);
-                    c.choices("Site", SITES, () -> site, k -> site = k);
-                })
-                .quiz("Which of these can resolve the binary?", 3,
-                      "In space a 1-m telescope in visible light reaches 0.25″ × 0.55 / 1 = 0.14″: just too coarse. On "
-                    + "the ground in Mississauga the air blurs everything to about 2″. With AO a 1-m in the infrared gets "
-                    + "0.25″ × 2.2 / 1 = 0.55″. Only the 10-m in the infrared with AO reaches 0.25″ × 2.2 / 10 = 0.055″, "
-                    + "finer than 0.1″.",
-                      "Your eye", "A 1-m telescope in space, visible light (0.55 µm)", "A 1-m telescope in the infrared with AO",
-                      "A 10-m telescope in the infrared with AO")
-                .why("Your eye resolves about 1′, which is 60″: hundreds of times too coarse to split stars 0.1″ apart.",
-                     "Above the air there's no seeing, but diffraction still sets a limit: 0.25″ × 0.55 / 1 = 0.14″, a little too coarse for 0.1″.",
-                     "Adaptive optics removes the seeing, but in the infrared the longer wavelength makes diffraction worse: 0.25″ × 2.2 / 1 = 0.55″.",
-                     null)
-                .scene((r, hud, t) -> {
-                    hud.title("Binary star, 0.1″ apart", ACCENT);
-                    hud.row("sharpest possible (diffraction)", arcsec(rayleigh()), ACCENT);
-                    hud.row("blur from the air (seeing)", seeing() == 0 ? "none" : arcsec(seeing()));
-                    hud.inset("What the telescope delivers", 300, 340, (g, b) -> imageInset(g, b, true));
-                }));
-
         s.add(step("Check: resolving the binary", """
                 The slides' question: a binary at **10 pc** with the two stars **1 AU** apart, so
                 0.1″ apart. Use the image on the right to test each telescope.
@@ -661,26 +774,14 @@ final class TelescopeLesson extends LessonKit {
                     hud.row("baseline B", "2 × 6000 km");
                 }));
 
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "Telescope Power",
                 "Collecting area, diffraction, seeing and interferometry",
                 "Open up a telescope's mirror until Neptune and Triton appear, see the image a telescope "
               + "really delivers of Pluto and Charon from space, Mississauga or Mauna Kea, and build a "
               + "radio telescope as big as the Earth.",
-                new Color(140, 210, 140), s, _ -> { });
+                new Color(140, 210, 140), s, this::tick);
     }
 
     static String vis(double mag, double lim) { return mag < lim ? "seen:" : "too faint:"; }
-
-    /**
-     * How a body compares with the faintest thing the naked eye sees here, without magnitudes:
-     * "69× brighter than your eye needs", or "13× too faint for your eye: needs D ≥ 25 mm"
-     * (the light ratio is 10^(0.4 Δm), and the aperture that makes it up is 7 mm × √ratio).
-     */
-    static String needs(double mag) {
-        double ratio = Math.pow(10, 0.4 * (mag - CITY_LIMIT));
-        if (ratio <= 1) return String.format("%,.0f× brighter than your eye needs", 1 / ratio);
-        double d = EYE_MM * Math.sqrt(ratio);
-        return String.format("%,.0f× too faint for your eye: needs D ≥ %s", ratio,
-                d < 1000 ? String.format("%.0f mm", d) : String.format("%.1f m", d / 1000));
-    }
 }

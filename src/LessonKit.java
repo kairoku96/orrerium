@@ -1,5 +1,6 @@
 import java.awt.*;
 import java.awt.geom.*;
+import java.util.List;
 
 /**
  * Shared toolkit for the Lesson Studio's lessons that live in their own files: physical
@@ -62,6 +63,143 @@ abstract class LessonKit {
         c.slider("Time speed", 0, max, () -> host.timeScale() / unitSec,
                 x -> host.setTime(x < 0.02 * max ? 0 : x * unitSec),
                 x -> x < 0.02 * max ? "paused" : String.format(x < 10 ? "%.1f %s per second" : "%.0f %s per second", x, unit));
+    }
+
+    // ------------------------------------------------------------------ guided steps (AST101)
+
+    /** Adds AST101's own steps, all in the guided layout; AST221 keeps the class's other steps. */
+    static void ast101(List<LessonStudio.Step> s, LessonStudio.Step... steps) {
+        for (LessonStudio.Step st : steps) s.add(st.guided().only("AST101"));
+    }
+
+    /** What a scene with planet symbols must say. */
+    static final String SIZES = "Planets are drawn far too big so you can see them. Their orbits and distances are to scale.";
+    static final String[] ALL_PLANETS = {"Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"};
+    static final Color[] PLANET_C = {new Color(190, 176, 160), new Color(238, 214, 160), new Color(120, 176, 255), new Color(255, 140, 100),
+            new Color(236, 200, 160), new Color(238, 220, 160), new Color(160, 226, 232), new Color(110, 150, 255)};
+    static Color planetColor(String name) {
+        for (int i = 0; i < ALL_PLANETS.length; i++) if (ALL_PLANETS[i].equals(name)) return PLANET_C[i];
+        return INK;
+    }
+
+    /** Each planet's real orbit in its own colour (AU scene units). */
+    void orbits(LessonStudio.R3 r, String... names) {
+        for (String n : names) {
+            double[][] p = new double[160][];
+            for (int i = 0; i < 160; i++) p[i] = scaleV(host.planetOrbit(host.planet(n), 2 * Math.PI * i / 160), 1 / AU);
+            r.polyline(p, true, alpha(planetColor(n), 150), 1.8f, false);
+        }
+    }
+    /** Each planet's orbit, and its name under its symbol, large enough to read (AU scene units; {@code px} as in {@link LessonStudio.Step#symbols}). */
+    void names(LessonStudio.R3 r, double px, String... names) {
+        orbits(r, names);
+        for (String n : names)
+            r.label(scaleV(pos(host.state(n)), 1 / AU), n, planetColor(n), 14f, 0, (int) (px * (n.equals("Jupiter") || n.equals("Saturn") ? 1.45 : 1)) + 15);
+    }
+
+    /** A date slider over {@code span} seconds from {@code from}, with a play button that runs {@code speed} times real time. */
+    void dates(LessonStudio.Controls c, String name, java.util.function.DoubleSupplier from, double span, double speed,
+               java.util.function.DoubleFunction<String> text, String play) {
+        c.slider(name, 0, 1, () -> clamp((host.simTime() - from.getAsDouble()) / span, 0, 1),
+                x -> { host.setTime(0); jumpTo(from.getAsDouble() + x * span); }, x -> text.apply(from.getAsDouble() + x * span));
+        c.play(play, "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? speed : 0));
+    }
+    /** Playing past the end of a {@link #dates} slider starts it again. */
+    void loop(double from, double span) {
+        if (host.timeScale() > 0 && !host.gliding() && host.simTime() > from + span) jumpTo(from);
+    }
+
+    static double secondsOf(int y, int mo, int d, int h, int mi) {
+        return java.time.Duration.between(java.time.LocalDateTime.of(2000, 1, 1, 12, 0), java.time.LocalDateTime.of(y, mo, d, h, mi)).getSeconds();
+    }
+    static String day(double t) { return dateText(t, "MMM d, yyyy"); }
+    static String month(double t) { return dateText(t, "MMM yyyy"); }
+    static String dateText(double t, String pattern) {
+        return java.time.LocalDateTime.of(2000, 1, 1, 12, 0).plusSeconds(Math.round(t)).format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.ENGLISH));
+    }
+
+    /**
+     * Where the planets are now, from above the Sun: their real orbits, with {@code home} (where we
+     * look from) at the bottom and our line of sight to {@code target}.
+     */
+    void insetAbove(LessonStudio.Hud hud, String title, String home, String target) {
+        hud.inset(title, 250, 250, (g, b) -> {
+            double[] h = pos(host.state(home)), t = pos(host.state(target));
+            double turn = -Math.PI / 2 - Math.atan2(h[1], h[0]), cs = Math.cos(turn), sn = Math.sin(turn), big = 0;
+            String[] both = {home, target};
+            for (String n : both) big = Math.max(big, host.planetA(host.planet(n)) * (1 + host.planetEcc(host.planet(n))));
+            double k = (Math.min(b.width, b.height) / 2.0 - 24) / big, cx = b.getCenterX(), cy = b.getCenterY() - 4;
+            for (String n : both) {
+                Path2D.Double p = new Path2D.Double();
+                for (int i = 0; i < 90; i++) {
+                    double[] q = host.planetOrbit(host.planet(n), 2 * Math.PI * i / 90);
+                    double x = cx + (q[0] * cs - q[1] * sn) * k, y = cy - (q[0] * sn + q[1] * cs) * k;
+                    if (i == 0) p.moveTo(x, y); else p.lineTo(x, y);
+                }
+                p.closePath();
+                g.setColor(alpha(planetColor(n), 120));
+                g.setStroke(new BasicStroke(1.3f));
+                g.draw(p);
+            }
+            double[][] at = new double[2][];
+            for (int i = 0; i < 2; i++) { double[] q = i == 0 ? h : t; at[i] = new double[]{cx + (q[0] * cs - q[1] * sn) * k, cy - (q[0] * sn + q[1] * cs) * k}; }
+            g.setColor(alpha(Color.WHITE, 130));
+            g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{5f, 4f}, 0f));
+            g.draw(new Line2D.Double(at[0][0], at[0][1], at[1][0], at[1][1]));
+            g.setColor(SUN_C);
+            g.fill(new Ellipse2D.Double(cx - 8, cy - 8, 16, 16));
+            g.setFont(LessonStudio.uiFont(Font.BOLD, 11.5f));
+            g.drawString("Sun", (float) cx + 11, (float) cy + 4);
+            for (int i = 0; i < 2; i++) {
+                double x = at[i][0], y = at[i][1], d = Math.max(1, Math.hypot(cx - x, cy - y));
+                ball(g, x, y, 7, planetColor(both[i]), (cx - x) / d, (cy - y) / d);
+                g.setColor(planetColor(both[i]));
+                int w = g.getFontMetrics().stringWidth(both[i]);
+                g.drawString(both[i], (float) clamp(x - w / 2.0, b.x + 2, b.x + b.width - w - 2), (float) (y + 20));
+            }
+        });
+    }
+    /** A ball lit from the direction (ux, uy) on screen. */
+    static void ball(Graphics2D g, double x, double y, double r, Color c, double ux, double uy) {
+        g.setColor(LessonStudio.scale(c, 0.25));
+        g.fill(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
+        g.setColor(c);
+        g.fill(new Arc2D.Double(x - r, y - r, 2 * r, 2 * r, Math.toDegrees(Math.atan2(-uy, ux)) - 90, 180, Arc2D.CHORD));
+    }
+
+    /** The colour the eye sees at a wavelength (nm): a smooth rainbow from 390 (violet) to 700 (red), dark outside. */
+    static Color wave(double nm) {
+        double r = nm < 440 ? (440 - nm) / 60 : nm < 510 ? 0 : nm < 580 ? (nm - 510) / 70 : 1;
+        double g = nm < 440 ? 0 : nm < 490 ? (nm - 440) / 50 : nm < 580 ? 1 : nm < 645 ? (645 - nm) / 65 : 0;
+        double b = nm < 490 ? 1 : nm < 510 ? (510 - nm) / 20 : 0;
+        double f = nm < 420 ? 0.35 + 0.65 * clamp((nm - 380) / 40, 0, 1) : nm > 660 ? 0.35 + 0.65 * clamp((720 - nm) / 60, 0, 1) : 1;
+        return new Color((float) clamp(r * f, 0, 1), (float) clamp(g * f, 0, 1), (float) clamp(b * f, 0, 1));
+    }
+
+    /** A rainbow strip from 390 to 700 nm in {@code b}, with a dark line of each depth (0–1) at each wavelength. */
+    static void spectrum(Graphics2D g, Rectangle2D b, double[] lines, double[] depth) {
+        int n = (int) b.getWidth();
+        for (int i = 0; i < n; i++) {
+            double nm = 390 + 310.0 * i / n, keep = 1;
+            for (int k = 0; k < lines.length; k++) keep *= 1 - depth[k] * Math.exp(-sq((nm - lines[k]) / 1.7));
+            g.setColor(LessonStudio.scale(wave(nm), keep));
+            g.fill(new Rectangle2D.Double(b.getX() + i, b.getY(), 1.4, b.getHeight()));
+        }
+    }
+    /** Bright lines on black: what a hot gas gives off. */
+    static void glowLines(Graphics2D g, Rectangle2D b, double[] lines) {
+        g.setColor(new Color(4, 5, 10));
+        g.fill(b);
+        for (double nm : lines) {
+            double x = b.getX() + b.getWidth() * (nm - 390) / 310;
+            g.setColor(alpha(wave(nm), 90));
+            g.fill(new Rectangle2D.Double(x - 3, b.getY(), 6, b.getHeight()));
+            g.setColor(wave(nm));
+            g.fill(new Rectangle2D.Double(x - 1.3, b.getY(), 2.6, b.getHeight()));
+        }
+        g.setColor(new Color(255, 255, 255, 50));
+        g.setStroke(new BasicStroke(1f));
+        g.draw(b);
     }
 
     // ------------------------------------------------------------------ vectors & formatting

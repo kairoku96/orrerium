@@ -1,0 +1,41 @@
+# Changelog
+
+What changed in each version of Orrerium, in words for the people who use it. The newest is first.
+New lines go under **Unreleased**; `publish.ps1` turns that section into the next version. The same
+text becomes the GitHub release notes and the app's *What's new* window.
+
+## [Unreleased]
+
+### New
+- Orrerium keeps itself up to date: it downloads new versions in the background and installs them when you restart or quit. Turn this off in Help > Update automatically.
+- Help > What's new lists the changes in each version.
+- AST101 lessons are rewritten for first-year students: each step asks a question, lets you predict the answer, then plays it out in the scene.
+- AST101 study tools: goals for each lesson, a recap with pictures, a glossary you can click from the steps, practice on missed questions and a ten-question exam review.
+- Sky from Earth shows the Milky Way as measured by the Gaia spacecraft, with many more faint stars.
+- Stand on the Moon (View menu, or J): walk around the Apollo 17 landing site under the real sky, watch the Earth, jump to the landing, sunrise, the lunar night or the next eclipse, when Earth covers the Sun and its ring of sunsets turns the ground red, and set the camera's exposure.
+- Fly through space (View menu, or F): move the camera past the planets and out among the stars, each at its measured distance, up to 1,000 light-years from the Sun. The constellations come apart, nearby stars brighten and the Sun becomes an ordinary star.
+- Fly up to other stars (press G to choose one, or find it by name): each is a disc of its real size (measured, or worked out from its light) and colour, from white dwarfs as small as Earth to red supergiants.
+- Visit planets around other stars: Proxima Centauri's, the seven of TRAPPIST-1 and more than 2,800 others go round on their measured orbits. No one has seen their surfaces, so they are drawn plain.
+
+### Improved
+- Sky from Earth gets its daylight, twilight and moonlight from a physical model of the air.
+- The 3-D view runs at your display's refresh rate, and visiting a planet for the first time no longer freezes the picture.
+- The 3-D view's panel shows how far the camera is from the planet, moon or Sun it is at, in km, AU or light-years, instead of a zoom factor.
+- Help > Controls scrolls, so the whole list fits on small screens.
+- Smoother shading, without bands, at the edge of night and in haze.
+
+## [1.1.0] - 2026-12-15
+
+### New
+- Cinema: play scripted shots live, tour coming events, and record your own shots with F7 and F8.
+- Planets have physical atmospheres, and the Sun has a realistic glare.
+- Close-up maps of the Moon for the Apollo 8 Earthrise.
+
+### Improved
+- The 3-D view is drawn on the graphics card, 3-5 times faster and sharper.
+- Zooming flies the camera with true perspective, and the controls glide.
+- The app starts faster.
+
+## [1.0.1] - 2026-10-27
+
+- The first packaged version for Windows and macOS.

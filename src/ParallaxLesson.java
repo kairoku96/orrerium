@@ -219,6 +219,204 @@ final class ParallaxLesson extends LessonKit {
         }
     }
 
+    // ---- AST101: the guided steps ----
+
+    LessonStudio.Step blinkStep, farStep;
+    /** The far stars' plane in the guided scene (AU), and a what-if star's distance (light-years). */
+    static final double FAR = 9, NEAREST_LY = 4.37;
+    double ly = NEAREST_LY, lyTo = NEAREST_LY;
+    double shownAt() { return 2.2 * ly / NEAREST_LY; }
+
+    void tick(double dt) { ly = LessonStudio.ease(ly, lyTo, dt, 2.5); }
+
+    void frameFar() {
+        double[] u = unitWorld(star);
+        double h = Math.hypot(u[0], u[1]);
+        double[] perp = v(-u[1] / h, u[0] / h, 0);
+        camGoal = new double[]{u[0] * 4.6 * AU, u[1] * 4.6 * AU, 6.3 * AU, 58, Math.toDegrees(Math.atan2(perp[0], perp[1])), u[2] * 4.6 * AU};
+    }
+
+    /** Where the star at distance D along the sight line seems to be on the far plane, seen from E. */
+    double[] onFar(double[] E, double[] S, double[] u) {
+        return add(E, scaleV(sub(S, E), (FAR - dot(E, u)) / (dot(S, u) - dot(E, u))));
+    }
+
+    /** Earth's orbit, a nearby star and the far stars, with our line of sight now and six months from now. */
+    void drawShift(LessonStudio.R3 r, boolean told) {
+        double[] u = unitWorld(star), S = scaleV(u, shownAt()), c = scaleV(u, FAR);
+        double[] a = norm(cross(u, v(0, 0, 1))), b = cross(a, u);
+        java.util.Random rnd = new java.util.Random(5);
+        for (int i = 0; i < 240; i++) {
+            double x = 9 * (rnd.nextDouble() - 0.5), y = 9 * (rnd.nextDouble() - 0.5);
+            r.dot(add(c, add(scaleV(a, x), scaleV(b, y))), 0.9 + 1.5 * rnd.nextDouble() * rnd.nextDouble(), alpha(Color.WHITE, 70 + rnd.nextInt(150)), 0.5);
+        }
+        double[] E = scaleV(pos(host.state("Earth")), 1 / AU), F = scaleV(pos(host.stateAt("Earth", host.simTime() + YEAR / 2)), 1 / AU);
+        double[] P = onFar(E, S, u), Q = onFar(F, S, u);
+        if (told) {
+            double[][] loop = new double[73][];
+            for (int i = 0; i < 73; i++) loop[i] = onFar(worldOfEq(yearE[i]), S, u);
+            r.polyline(loop, true, alpha(PINK, 210), 2.4f, false);
+            r.line(F, Q, alpha(ACCENT, 170), 1.6f, true);
+            r.dot(Q, 5, alpha(ACCENT, 200));
+            r.label(F, "6 months later", ACCENT, 13f, 0, 22);
+        }
+        r.line(E, P, SUN_C, 2.4f, false);
+        r.dot(S, 9, new Color(255, 236, 200));
+        r.label(S, "nearby star", new Color(255, 236, 200), 14f, 0, -24);
+        r.dot(P, 7, PINK);
+        r.label(P, "where we see it", PINK, 14f, 0, -22);
+        r.label(add(c, scaleV(b, -4.2)), "far-away stars", INK, 14f, 0, 34);
+        names(r, 16, "Earth");
+    }
+
+    /** The real loop of a star {@code ly} light-years away, at one fixed scale. */
+    void loopInset(Graphics2D g, Rectangle b, double ly) {
+        double cx = b.getCenterX(), cy = b.getCenterY() - 10, s = (Math.min(b.width, b.height) / 2.0 - 26) / 0.78 * NEAREST_LY / ly;
+        Path2D.Double path = new Path2D.Double();
+        for (int i = 0; i < 73; i++) {
+            double[] d = shift(star, yearE[i]);
+            if (i == 0) path.moveTo(cx - d[0] * s, cy - d[1] * s); else path.lineTo(cx - d[0] * s, cy - d[1] * s);
+        }
+        g.setColor(PINK);
+        g.setStroke(new BasicStroke(2f));
+        g.draw(path);
+        double[] now = shift(star, earthEq(host.simTime()));
+        g.setColor(new Color(255, 236, 200));
+        g.fill(new Ellipse2D.Double(cx - now[0] * s - 5, cy - now[1] * s - 5, 10, 10));
+        g.setFont(LessonStudio.uiFont(Font.PLAIN, 12f));
+        g.setColor(INK);
+        String t = String.format("shift: %.2f″ each way", 0.747 * NEAREST_LY / ly);
+        g.drawString(t, (float) (cx - g.getFontMetrics().stringWidth(t) / 2.0), (float) b.getMaxY() - 6);
+    }
+
+    void guided(List<LessonStudio.Step> s) {
+        Runnable enter = () -> {
+            host.showOnly(null, "Earth"); host.setOrbits(true, false); host.goToUTC(2026, 3, 1, 0, 0); host.setTime(0);
+            star = 0; ly = lyTo = NEAREST_LY; frameFar(); sample();
+        };
+        blinkStep = step("How does a nearby star shift?", """
+                Hold up a finger and close one eye, then the other. Your finger jumps against the
+                background. Earth's orbit lets us do the same with a star: look now, then look again **six
+                months later**.
+                """)
+                .was("Parallax: Earth's orbit as a baseline")
+                .predict("As Earth goes around the Sun, what does the nearby star seem to do?", 1,
+                        "It shifts back and forth against the far-away stars, once a year. This shift is called {k:parallax}.",
+                        () -> host.setTime(30 * DAY),
+                        "It stays exactly in place", "It shifts back and forth", "It gets brighter and dimmer")
+                .tryIt("Play a year. When Earth is on the left, which way does the star seem to move?")
+                .key("**Parallax** is the shift of a nearby object against a far background when you look from two places. It is how we measure distances to stars.")
+                .more("""
+                        The box shows the real thing: how far **Alpha Centauri**, one of the nearest stars, really shifts
+                        in a year. It is tiny: **0.75 arcseconds** each way. That is how wide a coin looks from
+                        about 5 km away.
+
+                        In the 1580s Tycho Brahe searched for this shift and saw nothing. His instruments
+                        could only measure about 60 arcseconds. The shift was finally measured in 1838.
+
+                        In the scene the star is drawn 125,000 times too close, so that the shift is easy to see.
+                        """, () -> host.setTime(30 * DAY))
+                .watch(() -> scaleV(unitWorld(star), shownAt()))
+                .unit(AU).symbols(16)
+                .cam(() -> camGoal)
+                .enter(enter)
+                .controls(c -> c.play("Play a year", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 30 * DAY : 0)))
+                .scene((r, hud, t) -> {
+                    boolean told = !blinkStep.predict.open();
+                    drawShift(r, told);
+                    hud.title("Looking at a nearby star", PINK);
+                    hud.row("month", dateText(host.simTime(), "MMMM"));
+                    if (told) hud.inset("Alpha Centauri's real shift", 220, 210, (g, b) -> loopInset(g, b, NEAREST_LY));
+                    hud.note("Not to scale: the real star is vastly farther away.");
+                });
+
+        farStep = step("Do farther stars shift more or less?", """
+                Now you can move the star. It starts **4.4 light-years** away, like Alpha Centauri. The pink
+                loop is the path it seems to follow over a year.
+                """)
+                .predict("If the star were twice as far away, its shift would be…", 2,
+                        "Half as big. From farther away, Earth's orbit looks smaller, so our two views of the star are more alike.",
+                        () -> lyTo = 2 * NEAREST_LY,
+                        "Twice as big", "The same", "Half as big")
+                .tryIt("Move the star to 13 light-years, three times as far. What happens to its shift?")
+                .key("The farther the star, the smaller its shift. **Twice as far means half the shift.** So measuring the shift gives us the distance.")
+                .more("""
+                        Try it with your finger. Close to your nose it jumps a lot. At arm's length it jumps less.
+
+                        The European spacecraft **Gaia** measured the shifts of more than a billion stars. For the
+                        brightest it can see a shift about as small as a coin on the Moon.
+                        """)
+                .maths("""
+                        $ shift = 3.26″ / distance in light-years
+
+                        4.4 light-years: 0.75″. 8.7 light-years: 0.37″. 13 light-years: 0.25″.
+                        """)
+                .unit(AU).symbols(16)
+                .cam(() -> camGoal)
+                .enter(() -> { enter.run(); host.setTime(30 * DAY); })
+                .controls(c -> {
+                    c.slider("How far is the star?", NEAREST_LY, 3 * NEAREST_LY, () -> ly, x -> ly = lyTo = x, x -> String.format("%.1f light-years", x));
+                    c.play("Play a year", "Pause", () -> host.timeScale() > 0, on -> host.setTime(on ? 30 * DAY : 0));
+                })
+                .scene((r, hud, t) -> {
+                    drawShift(r, true);
+                    hud.title("The star's distance and shift", PINK);
+                    hud.row("distance", String.format("%.1f light-years", ly));
+                    hud.row("shift each way", farStep.predict.open() ? "?" : String.format("%.2f″", 3.262 / ly), PINK);
+                    if (!farStep.predict.open()) hud.inset("Its real shift", 220, 210, (g, b) -> loopInset(g, b, ly));
+                    hud.note("Not to scale: the real star is vastly farther away.");
+                });
+
+        ast101(s, blinkStep, farStep,
+                step("Check: a star twice as far", """
+                        Alpha Centauri is 4.4 light-years away and shifts **0.75″** each way. Another star, Sirius,
+                        is about **twice as far** away.
+                        """)
+                .reviews("Do farther stars shift more or less?")
+                .unit(AU).symbols(16)
+                .cam(() -> camGoal)
+                .enter(() -> { enter.run(); host.setTime(30 * DAY); })
+                .quiz("About how big is Sirius's shift?", 2,
+                      "Twice as far means half the shift: 0.75″ / 2 is about 0.38″. That is just what we measure.",
+                      "1.5″", "0.75″", "0.38″")
+                .why("Farther stars shift less, not more.",
+                     "That is Alpha Centauri's shift. A star twice as far away shifts less.",
+                     null)
+                .scene((r, hud, t) -> { drawShift(r, true); hud.inset("Alpha Centauri's real shift", 220, 210, (g, b) -> loopInset(g, b, NEAREST_LY)); }),
+
+                step("Check: why Tycho saw no shift", """
+                        In the 1580s Tycho Brahe looked for the stars' yearly shift and saw **none**. He could
+                        measure angles of about 60″.
+                        """)
+                .reviews("How does a nearby star shift?")
+                .unit(AU).symbols(16)
+                .cam(() -> camGoal)
+                .enter(() -> { enter.run(); ly = lyTo = 3 * NEAREST_LY; })
+                .quiz("Why didn't he see it?", 1,
+                      "The stars are so far away that even the nearest one shifts only 0.75″. That is 80 times too small for Tycho's instruments.",
+                      "Earth doesn't move around the Sun", "The stars are much farther than he thought", "The stars move along with Earth")
+                .why("Tycho thought so too, but Earth does move. What else could make the shift too small to see?",
+                     null,
+                     "Stars are distant suns. They don't follow Earth around.")
+                .scene((r, hud, t) -> {
+                    drawShift(r, true);
+                    hud.title("The numbers", PINK);
+                    hud.row("Tycho could measure", "about 60″");
+                    hud.row("nearest star's shift", "0.75″", PINK);
+                }));
+
+        ast101(s, farStep.exam("Two stars, two shifts", """
+                        Over a year, star A shifts by **0.3″** each way. Star B shifts by **0.6″**.
+                        """, () -> ly = lyTo = 3.262 / 0.3, () -> lyTo = 3.262 / 0.6)
+                .quiz("Which star is closer to us?", 1,
+                      "Closer stars shift more. Star B shifts twice as much, so it is half as far away: about 5 light-years, and star A is about 11.",
+                      "Star A", "Star B", "They are equally far", "You can't tell from the shift")
+                .why("Hold up a finger and blink one eye, then the other. Does it jump more when it is near or far?",
+                     null,
+                     "Then they would shift by the same amount.",
+                     "The shift is exactly how astronomers measure the distance to nearby stars."));
+    }
+
     LessonStudio.LessonDef build() {
         List<LessonStudio.Step> s = new ArrayList<>();
 
@@ -256,96 +454,6 @@ final class ParallaxLesson extends LessonKit {
                 }));
 
         // AST101 leaves out the parsec: the same parallax, told as the shift Tycho looked for.
-        s.add(step("Parallax: Earth's orbit as a baseline", """
-                Hold up a finger and blink one eye, then the other: the finger jumps against the
-                background. That shift is {k:parallax}, and the nearer the finger, the bigger it
-                is.
-
-                If Earth goes around the Sun, the stars should do the same. Over a year Earth
-                carries us around a circle 300 million km wide, so a nearby star should trace a small
-                loop against the far more distant stars. Half the distance, twice the shift.
-
-                In the 1580s Tycho Brahe looked hard for this shift and saw none. His instruments,
-                the best of his time, could measure about 1 arcminute (1/60 of a degree). Even the
-                nearest star's shift is **0.75 arcseconds**, 80 times smaller. The stars are far
-                more distant than anyone imagined; the shift wasn't seen until 1838.
-
-                > The diagram shows α Centauri A 100,000 times too close, so you can see the
-                effect. The inset is the real loop at true scale. Pick farther stars: their loops
-                shrink.
-                """)
-                .watch(() -> scaleV(unitWorld(star), D_VIS))
-                .only("AST101")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> {
-                    host.showOnly(null, "Earth"); host.setOrbits(true, true); host.setTime(15 * DAY);
-                    star = 0; frame(); sample();
-                })
-                .controls(c -> {
-                    c.choices("Star", STARS, () -> star, this::pick);
-                    timeSlider(c, "days", DAY, 40);
-                })
-                .scene((r, hud, t) -> {
-                    draw3d(r, true);
-                    double p = DATA[star][2] / 1000, ly = 1 / p * PC / LY;
-                    hud.title("Parallax of " + NAME[star], PINK);
-                    hud.row("distance", String.format("%.1f light-years", ly));
-                    hud.row("shift p (half the loop)", arcsec(p), PINK);
-                    hud.row("Tycho could measure", "about 60″ (1 arcminute)", DIM);
-                    hud.row("the shift is smaller by", String.format("%,.0f×", 60 / p), PINK);
-                    hud.formula("twice as far → half the shift");
-                    hud.inset("True scale, one year", 230, 230, (g, b) -> ellipseInset(g, b, 0.9, true));
-                }));
-
-        s.add(step("Check: a star twice as far", """
-                α Centauri A, 4.4 light-years away, shifts **0.75″** either way over a year. Picture a
-                second star exactly **twice as far** away, 8.7 light-years.
-                """)
-                .reviews("Parallax: Earth's orbit as a baseline")
-                .only("AST101")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, true); host.setTime(15 * DAY); star = 0; frame(); sample(); })
-                .quiz("How big is the second star's shift?", 2,
-                      "Twice as far, half the shift: 0.75″ / 2 ≈ 0.37″. The same 300-million-km baseline looks half "
-                    + "as wide from twice as far away. (Sirius, at 8.6 light-years, really does shift 0.38″.)",
-                      "1.5″", "0.75″", "About 0.37″", "About 0.19″")
-                .why("Farther away, the same baseline looks smaller, so the shift shrinks, not grows.",
-                     "0.75″ is α Centauri's own shift. A star twice as far sees the same baseline from farther away.",
-                     null,
-                     "That's a quarter, as if the shift went as 1/d². The same baseline seen from twice as far looks half as wide.")
-                .scene((r, hud, t) -> {
-                    draw3d(r, true);
-                    hud.inset("α Centauri A, true scale", 230, 230, (g, b) -> ellipseInset(g, b, 0.9, true));
-                }));
-
-        s.add(step("Check: why Tycho saw no shift", """
-                Tycho Brahe measured star positions to about 1 arcminute (60″) and found no yearly
-                shift at all.
-                """)
-                .reviews("Parallax: Earth's orbit as a baseline")
-                .only("AST101")
-                .unit(AU)
-                .cam(() -> camGoal)
-                .enter(() -> { host.showOnly(null, "Earth"); host.setOrbits(true, true); host.setTime(15 * DAY); star = 0; frame(); sample(); })
-                .quiz("What does the missing shift really tell us?", 1,
-                      "Tycho took it to mean that Earth stands still. But Earth does move: even the nearest star's shift is "
-                    + "0.75″, 80 times smaller than he could measure, because the stars are far more distant than anyone "
-                    + "then imagined. The shift was finally measured in 1838, by telescope.",
-                      "Earth doesn't move around the Sun", "The stars are much farther away than Tycho thought",
-                      "The stars move along with Earth", "Parallax only works for planets")
-                .why("That's what Tycho concluded, but Earth does go around the Sun: you followed its real orbit in this lesson. What else could make a shift too small to see?",
-                     null,
-                     "Nothing ties the stars to Earth: they're distant suns, and they'd all have to swing in step with our orbit. Think about what makes a parallax shift small.",
-                     "Parallax works for anything seen from two places; the shift just gets smaller the farther away the object is.")
-                .scene((r, hud, t) -> {
-                    draw3d(r, true);
-                    hud.title("The numbers", PINK);
-                    hud.row("Tycho could measure", "about 60″");
-                    hud.row("the nearest star's shift", "0.75″", PINK);
-                }));
-
         s.add(step("The parsec", """
                 Parallax defines astronomy's unit of distance. A star whose parallax is **1
                 arcsecond** is 1 {k:parsec} (parallax-second) away: the distance at which 1 AU
@@ -492,11 +600,12 @@ final class ParallaxLesson extends LessonKit {
                      "A star at −2.5 would be only about 800 times as luminous as the Sun. Rigel is 120,000 times.")
                 .scene((r, hud, t) -> draw3d(r, true)));
 
+        guided(s);
         return new LessonStudio.LessonDef("Intermediate", "Measuring Distance",
                 "Parallax, the parsec and proper motion",
                 "Ride Earth's real orbit and watch the nearest stars trace their yearly parallax "
               + "ellipses, define the parsec, untangle parallax from proper motion, and see how far "
               + "Hipparcos and Gaia can reach.",
-                new Color(255, 140, 200), s, _ -> { });
+                new Color(255, 140, 200), s, this::tick);
     }
 }
