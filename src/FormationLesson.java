@@ -225,6 +225,7 @@ final class FormationLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> new double[]{0, 0, (turning ? 24 + 23 * wide() : 47) * AU, 66, 0})
+                .notToScale()
                 .enter(() -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); startCloud(true, false); })
                 .controls(c -> {
                     c.choices("The cloud is", new String[]{"Turning slowly", "Not turning"}, () -> turning ? 0 : 1, k -> startCloud(k == 0, true));

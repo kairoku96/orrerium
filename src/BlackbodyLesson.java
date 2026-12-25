@@ -384,6 +384,7 @@ final class BlackbodyLesson extends LessonKit {
                 .reviews("What does a star's colour tell you?")
                 .unit(AU)
                 .cam(() -> MagnitudeLesson.ATOM_CAM)
+                .notToScale()
                 .enter(() -> { sunOnly(); star(3200, 1); })
                 .quiz("Which one is hotter?", 1,
                       "Blue-white stars are the hottest. Their surfaces can be 10,000 K or more. Orange-red stars are about 3,000 K.",

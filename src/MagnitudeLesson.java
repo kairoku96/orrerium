@@ -357,6 +357,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); element = 1; starT = starTo = 9600; })
                 .controls(c -> c.choices("Compare with", ELEMENTS, () -> element, k -> element = k))
                 .scene((r, hud, t) -> {
@@ -387,6 +388,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); starT = starTo = 4000; })
                 .controls(c -> c.slider("Star's temperature", Math.log(3500), Math.log(30000), () -> Math.log(starT), x -> starT = starTo = Math.exp(x), x -> String.format("%,.0f K", Math.exp(x))))
                 .scene((r, hud, t) -> {
@@ -427,6 +429,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("How do we know what stars are made of?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); element = 0; })
                 .quiz("What does this tell you about the star?", 0,
                       "Its dark lines are at exactly hydrogen's colours, so there is hydrogen in the star's outer layers.",
@@ -442,6 +445,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("Which stars show hydrogen best?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); starT = starTo = 9900; })
                 .quiz("Which star shows the strongest hydrogen lines?", 2,
                       "Near 10,000 K the most atoms have their electron on level 2, ready to absorb visible light.",

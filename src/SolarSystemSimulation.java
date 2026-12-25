@@ -266,6 +266,7 @@ public class SolarSystemSimulation extends JPanel
             lessonSymbol = 0;
             bodyNamesOn = cometTailsOn = true;
             plainSheet = false;
+            scaleBarOn = true;
             lunaSpinHeld = Double.NaN;
             computeBarycenter();
             updateTimeScaleLabel();
@@ -477,6 +478,7 @@ public class SolarSystemSimulation extends JPanel
         public void bodyNames(boolean on) { bodyNamesOn = on; }
         public void cometTails(boolean on) { cometTailsOn = on; }
         public void plainSheet(boolean on) { plainSheet = on; }
+        public void scaleBar(boolean on) { scaleBarOn = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
             if (!hold) return;
@@ -690,6 +692,8 @@ public class SolarSystemSimulation extends JPanel
     private boolean cometTailsOn = true;
     /** The lesson step is a diagram, not a place in space (see {@link #paintSheet}). */
     private boolean plainSheet = false;
+    /** Off in a lesson step whose bodies are drawn at a made-up size. */
+    private boolean scaleBarOn = true;
     private boolean onSheet() { return plainSheet && lessonActive() && shot == null; }
 
     /** The background of a lesson's diagram: a slate sheet, lit in the middle, with faint squares. */
@@ -3495,7 +3499,7 @@ public class SolarSystemSimulation extends JPanel
         // During a lesson its annotations and readouts take the place of the sim's own HUD panels.
         if (lessonActive()) {
             lessonStudio.paintOverlay(g2, getWidth(), getHeight());
-            drawDynamicScale(g2, getHeight());
+            if (scaleBarOn) drawDynamicScale(g2, getHeight());
             return;
         }
 

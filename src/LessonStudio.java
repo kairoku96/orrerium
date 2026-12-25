@@ -217,6 +217,9 @@ public final class LessonStudio extends JPanel {
         /** A diagram of something that isn't out in space (an atom, a telescope's picture): drawn on a plain sheet, without sky, Sun or scale bar. */
         boolean diagram;
         Step diagram() { diagram = true; return this; }
+        /** Bodies drawn at a made-up size: no scale bar, which would give them a wrong one. */
+        boolean notToScale;
+        Step notToScale() { notToScale = true; return this; }
         boolean onSheet() { return diagram || base != null && base.diagram; }
         /** The camera goal moves with the clock: hold the view exactly on it once there, however fast time runs. */
         boolean locked;
@@ -828,6 +831,7 @@ public final class LessonStudio extends JPanel {
             host.bodyNames(!s.guided);
             host.cometTails(true);
             host.plainSheet(s.onSheet());
+            host.scaleBar(!(s.notToScale || s.base != null && s.base.notToScale));
         }
         if (s.base != null) { s.base.predict.reset(); s.base.predict.skipped = s.quiz.solved; }   // its scene keeps the answer back
         if (s.guided) overlay.hud.boxes.clear();                       // labels needn't keep clear of the last step's boxes
@@ -2638,6 +2642,8 @@ public final class LessonStudio extends JPanel {
         void cometTails(boolean on);
         /** Draw a plain sheet in place of the sky and everything in it: for a diagram. */
         void plainSheet(boolean on);
+        /** Whether the scale bar is drawn (on again at each step). */
+        void scaleBar(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
         void holdMoonSpin(boolean hold);
         /** Paint the Moon's face as seen from Earth now, north up, as a disc at (cx, cy): for insets. */
