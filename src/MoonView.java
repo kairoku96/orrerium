@@ -69,7 +69,8 @@ final class MoonView {
     private MoonTerrainRenderer renderer;
     private MoonSky sky;
     private String trouble;
-    private int opened;                                  // counts openings, so that a load that comes too late is dropped
+    private final GpuRetry retry = new GpuRetry();       // when to start again after the GPU's context was lost
+    private volatile int opened;                         // counts openings, so that a load that comes too late is dropped
     private boolean open, settle;
     private double goal = Double.NaN;                    // the exposure the meter asks for
 
@@ -98,17 +99,30 @@ final class MoonView {
         open = true;
         trouble = null;
         settle = true;
-        int turn = ++opened;
-        double t = host.simTimeSec();
+        retry.reset();
+        opened++;
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(releases);
+        load(null, 0);
+    }
+
+    /**
+     * Load the view on another thread, after {@code wait} seconds; in place of the renderer
+     * {@code lost}, if not null, whose GPU context is gone. The last picture stays meanwhile.
+     */
+    private void load(MoonTerrainRenderer lost, double wait) {
+        int turn = opened;
+        double t = host.simTimeSec();
+        MoonTerrain had = ground;
         Thread.ofPlatform().daemon().name("moon view").start(() -> {
-            MoonTerrain g = null;
+            MoonTerrain g = had;
             MoonTerrainRenderer r = null;
             String bad = null;
             try {
-                g = MoonTerrain.load("apollo17");
+                Thread.sleep((long) (1000 * wait));
+                if (turn != opened) return;
+                if (g == null) g = MoonTerrain.load("apollo17");
                 StarCatalog.get();
-                r = new MoonTerrainRenderer(g);
+                r = new MoonTerrainRenderer(g, lost);
                 // A small picture, for the sky's maps and the first shadows.
                 MoonSky first = new MoonSky(g, null);
                 r.draw(first.frame(new MoonTerrainRenderer.View(0, 0, EYE, 0, 0, 60, first.at(t).light, 1), t, 64, 36));
@@ -123,22 +137,33 @@ final class MoonView {
             String said = bad;
             SwingUtilities.invokeLater(() -> {
                 if (!open || turn != opened) { if (made != null) made.dispose(); return; }
+                if (made == null && lost != null) { again(lost); host.repaint(); return; }
                 trouble = said;
                 if (made != null) {
                     this.ground = ground;
                     made.shadowsReady = () -> { newShadows = true; };
                     renderer = made;
-                    sky = new MoonSky(ground, host.earthPainter());
+                    newShadows = true;                       // draw, though nothing has moved
+                    if (sky == null) sky = new MoonSky(ground, host.earthPainter());
                 }
                 host.repaint();
             });
         });
     }
 
+    /** The GPU failed, and {@code lost} with it: start another when it is time to, or say that there is trouble. */
+    private void again(MoonTerrainRenderer lost) {
+        renderer = null;
+        double wait = retry.failed(System.nanoTime());
+        if (wait < 0) trouble = "The graphics card could not draw this view.";
+        else load(lost, wait);
+    }
+
     /** Let go of the maps and the GPU's memory. Where one stood is kept. */
     void close() {
         if (!open) return;
         open = false;
+        opened++;
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(releases);
         held.clear();
         walkE = walkN = 0;
@@ -325,9 +350,12 @@ final class MoonView {
         if (ready() && trouble == null) {
             try {
                 render(g2, w, h);
+                retry.worked(System.nanoTime());
             } catch (RuntimeException e) {
-                System.err.println("The view from the Moon: " + e);
-                trouble = "The graphics card could not draw this view.";
+                System.err.println("The view from the Moon: " + e.toString().lines().findFirst().orElse(""));
+                MoonTerrainRenderer lost = renderer;
+                lost.dispose();
+                again(lost);
             }
         }
         if (picture == null || trouble != null) {

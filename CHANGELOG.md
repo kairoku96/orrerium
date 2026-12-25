@@ -24,6 +24,9 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Help > Controls scrolls, so the whole list fits on small screens.
 - Smoother shading, without bands, at the edge of night and in haze.
 
+### Fixed
+- After the computer sleeps and wakes, the 3-D view and Stand on the Moon go on using the graphics card. Before, the 3-D view could stay slow, even after a restart, and the Moon could show only an error.
+
 ## [1.1.0] - 2026-12-15
 
 ### New

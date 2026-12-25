@@ -2333,13 +2333,17 @@ public class SolarSystemSimulation extends JPanel
     /**
      * Draw the bodies of the 3-D view on the GPU ({@link GLSphereRenderer}, one pass per frame;
      * see {@link #beginGpuFrame}) instead of shading them per pixel on the CPU. On by default;
-     * the CPU path stays as the fallback, used automatically if no GL context can be made.
+     * the CPU path stays as the fallback, used automatically if no GL context can be made. This is
+     * the user's choice, which a failing GPU doesn't change (see {@link #gpuInUse}).
      * Toggled by key <b>G</b> / the View menu; {@code -Dsss.cpu} starts on the CPU.
      */
     boolean gpuSpheres = System.getProperty("sss.cpu") == null;
     /** Lazily-created off-screen GPU sphere shader; null until first needed, then cached. */
     private GLSphereRenderer glSpheres;
     private boolean glSpheresTried = false;
+    /** When to make {@link #glSpheres} again after its context was lost. */
+    private final GpuRetry gpuRetry = new GpuRetry();
+    private boolean gpuLost;
 
     /** The GPU frame being recorded while the 3-D view paints, or null when bodies draw directly. */
     private GpuFrame gpuFrame;
@@ -2371,7 +2375,7 @@ public class SolarSystemSimulation extends JPanel
         gpuSky = null;
         if (!gpuSpheres) return screen;
         GLSphereRenderer r = gpuRenderer();
-        if (r == null || !r.isAvailable()) { gpuSpheres = false; return screen; }
+        if (r == null || !r.isAvailable()) return screen;
         AffineTransform at = screen.getTransform();
         if (at.getShearX() != 0 || at.getShearY() != 0 || at.getScaleX() <= 0 || at.getScaleY() <= 0) return screen;
         double sx = at.getScaleX(), sy = at.getScaleY();
@@ -2422,8 +2426,8 @@ public class SolarSystemSimulation extends JPanel
 
     /**
      * Draw the recorded frame (see {@link #beginGpuFrame}) onto the screen and return the screen
-     * graphics to go on painting with. If the GPU fails, the frame's bodies are lost, the view
-     * switches to the CPU and repaints.
+     * graphics to go on painting with. If the GPU's context was lost, the frame is drawn with a new
+     * one; if that fails too, its bodies are lost, and the view switches to the CPU and repaints.
      */
     private Graphics2D endGpuFrame(Graphics2D g2) {
         GpuFrame f = gpuFrame;
@@ -2450,14 +2454,20 @@ public class SolarSystemSimulation extends JPanel
                 }
             });
         };
-        boolean drawn = f.gl().end(compose);
-        if (!composed[0]) compose.accept(null);             // no bodies in view, or the GPU failed
-        if (metering && drawn) { double[] m = f.gl().meter(); addMeter(m[0], m[1], m[2]); }
-        if (!drawn) {
-            System.err.println("GPU frame failed, using the CPU path: " + f.gl().lastError());
-            gpuSpheres = false;
-            repaint();
+        GLSphereRenderer gl = f.gl();
+        boolean drawn = gl.end(compose);
+        while (!drawn) {
+            loseGpu(gl.lastError());
+            GLSphereRenderer fresh = composed[0] ? null : gpuRenderer();     // null if it must wait
+            if (fresh == null || !fresh.isAvailable()) break;
+            fresh.resume(gl);
+            gl = fresh;
+            drawn = gl.end(compose);
         }
+        if (!composed[0]) compose.accept(null);             // no bodies in view, or the GPU failed
+        if (drawn) gpuRetry.worked(System.nanoTime());
+        else repaint();
+        if (metering && drawn) { double[] m = gl.meter(); addMeter(m[0], m[1], m[2]); }
         gpuOverlayClean = true;
         Graphics2D s = f.screen();
         s.setTransform(new AffineTransform());
@@ -2578,11 +2588,30 @@ public class SolarSystemSimulation extends JPanel
     }
 
     /**
-     * The GPU sphere renderer, created on first use. Returns null (and leaves
-     * {@link #gpuSpheres} logically inert) if an off-screen GL context can't be made,
-     * so the caller silently keeps the CPU path.
+     * The GPU sphere renderer, created on first use, and again (with its maps, as they are drawn)
+     * when {@link #gpuRetry} allows it after its context was lost. Returns null, or one that is not
+     * available, if an off-screen GL context can't be made, so the caller keeps the CPU path.
      */
     GLSphereRenderer gpuRenderer() {
+        if (gpuLost && gpuRetry.due(System.nanoTime())) {
+            GLSphereRenderer r = null;
+            String error;
+            try {
+                r = new GLSphereRenderer();
+                r.setMapLoading(SYNC_TEXTURE_LOADS, this::repaint);
+                error = r.isAvailable() ? null : r.lastError();
+            } catch (Throwable t) {
+                error = t.toString();
+            }
+            if (error == null) {
+                glSpheres = r;
+                gpuLost = false;
+                System.err.println("GPU drawing restored");
+            } else {
+                if (r != null) r.dispose();
+                loseGpu(error);
+            }
+        }
         if (glSpheres == null && !glSpheresTried) {
             glSpheresTried = true;
             try {
@@ -2600,9 +2629,29 @@ public class SolarSystemSimulation extends JPanel
         return glSpheres;
     }
 
-    /** True once creating the GPU renderer has been tried and failed. */
+    /** The GPU's context is gone, or a new one could not be made: let go of it and note when to try again. */
+    private void loseGpu(String error) {
+        double wait = gpuRetry.failed(System.nanoTime());
+        System.err.println("GPU frame failed, " + (wait < 0 ? "using the CPU path" : wait > 0 ? "using the CPU path for " + (int) wait + " s" : "starting it again")
+                + ": " + String.valueOf(error).lines().findFirst().orElse(""));
+        if (glSpheres != null) glSpheres.dispose();
+        glSpheres = null;
+        gpuLost = true;
+    }
+
+    /** True once creating the GPU renderer has been tried and failed, and it won't be tried again. */
     boolean gpuKnownUnavailable() {
-        return glSpheresTried && (glSpheres == null || !glSpheres.isAvailable());
+        return gpuLost ? gpuRetry.gaveUp() : glSpheresTried && (glSpheres == null || !glSpheres.isAvailable());
+    }
+
+    /** Whether the bodies are drawn on the GPU, but for a wait after a lost context: what the View menu shows. */
+    boolean gpuInUse() { return gpuSpheres && !gpuKnownUnavailable(); }
+
+    /** The user turns GPU rendering on or off. On also tries again a GPU that was given up after it had worked. */
+    void setGpuRendering(boolean on) {
+        if (on && gpuLost) gpuRetry.reset();
+        if (on && gpuKnownUnavailable()) return;            // there is none: stay on the CPU
+        gpuSpheres = on;
     }
 
     private static volatile Thread glWarmUp;
@@ -2805,13 +2854,7 @@ public class SolarSystemSimulation extends JPanel
             case KeyEvent.VK_E -> showEclipses = !showEclipses;
             case KeyEvent.VK_C -> showClouds = !showClouds;
             case KeyEvent.VK_I -> showNightLights = !showNightLights;
-            case KeyEvent.VK_G -> {
-                gpuSpheres = !gpuSpheres;
-                if (gpuSpheres) {
-                    GLSphereRenderer r = gpuRenderer();
-                    if (r == null || !r.isAvailable()) gpuSpheres = false;  // no GPU: stay on CPU
-                }
-            }
+            case KeyEvent.VK_G -> setGpuRendering(!gpuInUse());
             // View pitch: [ tilts back toward top-down, ] tilts toward edge-on, \ resets. The
             // view glides there (see easeView) rather than jumping, and repeats stack up.
             case KeyEvent.VK_OPEN_BRACKET  -> turnViewBy(0, -Math.toRadians(KEY_TURN_DEG));
@@ -9502,7 +9545,7 @@ public class SolarSystemSimulation extends JPanel
         double[] d = { simTimeSec, camX, camY, camZ, currentZoom, viewYawRad, viewPitchRad, timeScale };
         for (double v : d) h = h * 31 + Double.doubleToLongBits(v);
         int[] k = { getWidth(), getHeight(), selectedPlanet, selectedMoon, cameraFocusIndex, cameraFocusMoon,
-                followingPlanet ? 1 : 0, followingMoon ? 1 : 0, apparentPositions ? 1 : 0, gpuSpheres ? 1 : 0 };
+                followingPlanet ? 1 : 0, followingMoon ? 1 : 0, apparentPositions ? 1 : 0, gpuInUse() ? 1 : 0 };
         for (int v : k) h = h * 31 + v;
         return h;
     }
