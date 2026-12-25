@@ -11,7 +11,7 @@ import com.formdev.flatlaf.FlatDarkLaf;
 
 /**
  * The application window around the simulation canvas: menus, the search bar, the object tree
- * with the time controls, and the right-hand dock (transfer planner, sky events, lessons).
+ * with the time controls, and the right-hand dock (tonight's sky, sky events, lessons).
  * Split out of {@link SolarSystemSimulation}, which keeps the simulation and its rendering.
  */
 final class AppWindow {
@@ -40,6 +40,11 @@ final class AppWindow {
         });
         all.add(new Toggle(key, item, get, set));
         return item;
+    }
+
+    /** A menu entry only for people who ask for the advanced tools; one that is in use stays, so it can be turned off. */
+    private record Advanced(Component entry, BooleanSupplier inUse) {
+        void refresh(boolean show) { entry.setVisible(show || inUse.getAsBoolean()); }
     }
 
     private static void applySettings(AppSettings s, SolarSystemSimulation panel, java.util.List<Toggle> toggles) {
@@ -425,6 +430,10 @@ final class AppWindow {
         simMenu.add(solarEclipseItem);
         simMenu.add(eclipsePathItem);
         simMenu.add(lunarEclipseItem);
+        JMenuItem tonightItem = new JMenuItem("Tonight's sky…");
+        tonightItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK));
+        tonightItem.addActionListener(_ -> { panel.showDockPanel(panel.tonightPanel); panel.tonightPanel.refresh(); });
+        simMenu.add(tonightItem);
         JMenuItem eventsItem = new JMenuItem("Next events (conjunctions, transits, occultations…)…");
         eventsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E, InputEvent.CTRL_DOWN_MASK));
         eventsItem.addActionListener(_ -> { panel.showDockPanel(panel.eventsPanel); panel.eventsPanel.search(); });
@@ -443,6 +452,8 @@ final class AppWindow {
         objectsMenu.addSeparator();
         objectsMenu.add(toggle(toggles, panel, "objects.labels", "Show object labels", 0,
                 () -> panel.showSmallBodyLabels, v -> panel.showSmallBodyLabels = v));
+
+        java.util.List<Advanced> advanced = new java.util.ArrayList<>();
 
         // View menu – mirrors keyboard toggles
         JMenu viewMenu = new JMenu("View");
@@ -481,6 +492,7 @@ final class AppWindow {
                 () -> panel.showOnlySelected, v -> panel.showOnlySelected = v));
         JMenuItem baryItem = viewMenu.add(toggle(toggles, panel, "view.barycentric", "Sun reflex wobble (barycentric frame)", 0,
                 () -> panel.barycentricFrame, v -> { panel.barycentricFrame = v; panel.computeBarycenter(); }));
+        advanced.add(new Advanced(baryItem, () -> panel.barycentricFrame));
         baryItem.setToolTipText("Off: Sun fixed, orbits steady. On: Sun wobbles about the barycentre "
                 + "(the real motion that reveals exoplanets) — noticeable at high time speed.");
         JMenuItem lightItem = viewMenu.add(toggle(toggles, panel, null, "Apparent positions — light-time from Earth", KeyEvent.VK_T,
@@ -681,9 +693,6 @@ final class AppWindow {
         }
         missionsMenu.add(lunarMenu);
         missionsMenu.add(deepMenu);
-        JMenuItem plannerItem = new JMenuItem("Transfer planner (Lambert / porkchop)…");
-        plannerItem.addActionListener(_ -> panel.showDockPanel(panel.transferPlanner));
-        missionsMenu.add(plannerItem);
         missionsMenu.addSeparator();
         JMenuItem stopMission = new JMenuItem("Stop mission playback");
         stopMission.addActionListener(_ -> { if (panel.missionPlayer.isActive()) panel.missionPlayer.stop(); });
@@ -731,7 +740,8 @@ final class AppWindow {
             }
             educationMenu.add(courseMenu);
         }
-        educationMenu.addSeparator();
+        JSeparator overlaysLine = new JPopupMenu.Separator();
+        educationMenu.add(overlaysLine);
 
         // Orbit overlays — annotations on the live simulation
         JMenu overlaysMenu = new JMenu("Overlays");
@@ -744,6 +754,17 @@ final class AppWindow {
         overlaysMenu.add(toggle(toggles, panel, "overlays.velocityLabels", "Velocity labels", 0,
                 () -> panel.showVelocityComparison, v -> panel.showVelocityComparison = v));
         educationMenu.add(overlaysMenu);
+        BooleanSupplier overlaysOn = () -> panel.showKeplersLaw || panel.showPerihelionAphelion || panel.showVelocityVectors || panel.showVelocityComparison;
+        advanced.add(new Advanced(overlaysLine, overlaysOn));
+        advanced.add(new Advanced(overlaysMenu, overlaysOn));
+
+        viewMenu.addSeparator();
+        JMenuItem advancedItem = viewMenu.add(toggle(toggles, panel, "view.advancedTools", "Show advanced tools", 0,
+                () -> panel.advancedTools, v -> {
+                    panel.advancedTools = v;
+                    advanced.forEach(a -> a.refresh(v));
+                }));
+        advancedItem.setToolTipText("Adds the orbit overlays (Education) and the Sun's wobble (View)");
 
 
         menuBar.add(educationMenu);
@@ -753,7 +774,10 @@ final class AppWindow {
             JMenu menu = menuBar.getMenu(i);
             menu.setMnemonic(mnemonics[i]);
             menu.addMenuListener(new javax.swing.event.MenuListener() {
-                @Override public void menuSelected(javax.swing.event.MenuEvent e) { toggles.forEach(Toggle::refresh); }
+                @Override public void menuSelected(javax.swing.event.MenuEvent e) {
+                    toggles.forEach(Toggle::refresh);
+                    advanced.forEach(a -> a.refresh(panel.advancedTools));
+                }
                 @Override public void menuDeselected(javax.swing.event.MenuEvent e) { }
                 @Override public void menuCanceled(javax.swing.event.MenuEvent e) { }
             });
@@ -1102,7 +1126,6 @@ final class AppWindow {
         content.add(leftNav, BorderLayout.WEST);
         content.add(panel, BorderLayout.CENTER);
         // Right-hand dock: the tool panels and the lesson panel, each shown when in use.
-        panel.transferPlanner = new TransferPlanner(panel.new MissionHost(), () -> panel.showDockPanel(null));
         panel.eventsPanel = new EventsPanel(new EventsPanel.Host() {
             public double simTime() { return panel.simTimeSec; }
             public void jumpTo(double sim) {
@@ -1115,12 +1138,24 @@ final class AppWindow {
             }
             public void showOnGlobe(double sim) { panel.showSolarEclipseOnGlobe(sim); }
         }, () -> panel.showDockPanel(null));
-        panel.transferPlanner.setVisible(false);
+        panel.tonightPanel = new TonightPanel(new TonightPanel.Host() {
+            public SkyView sky() { return panel.skyView(); }
+            public void show(double sim, String target, double az, double alt) {
+                if (panel.lessonActive()) panel.lessonStudio.exitLesson();
+                panel.simulationPaused = true;
+                panel.goToSimTime(sim);
+                panel.enterSkyView();
+                panel.skyView().setFov("Sun".equals(target) || "Moon".equals(target) ? 2 : 75);     // an eclipse needs a close look
+                if (target == null) panel.skyView().look(az, alt);
+                else panel.skyView().lookAt(target);
+            }
+        }, () -> panel.showDockPanel(null));
+        panel.tonightPanel.setVisible(false);
         panel.eventsPanel.setVisible(false);
         JPanel eastDock = new JPanel();
         eastDock.setLayout(new BoxLayout(eastDock, BoxLayout.X_AXIS));
-        eastDock.add(panel.transferPlanner);
         eastDock.add(panel.eventsPanel);
+        eastDock.add(panel.tonightPanel);
         eastDock.add(panel.lessonStudio);
         content.add(eastDock, BorderLayout.EAST);
 

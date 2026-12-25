@@ -23,8 +23,8 @@ tilts off top-down to reveal orbital inclination and out-of-plane motion.
 
 Real **spacecraft** fly inside the same scene: Voyager 1 and 2, Cassini, New Horizons and
 Juno from JPL's trajectories, and the Moon missions from Apollo 8 to Artemis II played
-back in 3-D with a mission timeline. There is a **Lambert transfer planner** with porkchop
-plots, a **sky-events finder** (conjunctions, oppositions, elongations, transits,
+back in 3-D with a mission timeline. There is a **Tonight's sky**
+page, a **sky-events finder** (conjunctions, oppositions, elongations, transits,
 occultations, meteor showers, eclipses), and a **light-time** view that shows where things
 appear from Earth. **Solar eclipses** are drawn on the Earth Explorer globe: the path of
 totality with its limits, the moving shadow, and the local circumstances anywhere. The paths
@@ -97,6 +97,9 @@ The menus show each toggle's single-key shortcut (O, R, L, …). The menu items 
 shortcuts of their own: **Ctrl+G** go to date, **Ctrl+T** jump to today, **Ctrl+E** next
 events, **Ctrl+L** lessons, **Ctrl+Q** exit and **F1** the list of controls. **Alt** plus the
 underlined letter opens a menu.
+
+The orbit overlays (Education) and the Sun's barycentric wobble (View) are in the menus once
+**View → Show advanced tools** is on.
 
 ## Installing the app (macOS and Windows)
 
@@ -228,7 +231,7 @@ Open **Education → Lessons...** (or pick a lesson directly from the Education 
 The lessons come in **course bundles**: pick **AST101** (*Exploring the Solar System*) or **AST221**
 (*Astrophysics I*) at the top of the lesson list, or from the course submenus of the Education menu. A
 bundle has its own lessons in its own order, and keeps only the steps that match that course's slides.
-AST101 has fifteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
+AST101 has nineteen lessons in plain words, without RA/Dec, magnitudes, solid angle or
 integrals; `docs/LESSON_PLAN_AST101.md` maps them to the AST101 slides and lists the topics still without
 a lesson. The app opens on AST101 the first time and then remembers the last course you picked.
 Lessons run on the live simulation. A lesson panel docks on the right, and each
@@ -765,27 +768,17 @@ Independent checks that come out of the physics rather than being put in:
 Rebuild the data with `java tools.FetchMissions [id…]` (needs network) and
 `java ApolloReconstruction [id…]`, run from the project root on the compiled classes.
 
-## Transfer planner
+## Tonight's sky
 
-**Missions → Transfer planner** docks a planner beside the view. Pick two bodies and a
-departure date (or **Sim date**), and a time of flight (or **Hohmann**).
+**Simulation → Tonight's sky** (`Ctrl+N`) works out tonight for your place and the real date: sunset, the
+hours of full darkness, the Moon, and the planets that clear the horizon in a dark enough sky, with the best time
+and where to look. **Coming up** lists the next four months of meteor showers, oppositions, greatest elongations and
+close planet pairs, and the next solar and lunar eclipse, leaving out what can't be seen from there. **Show me** sets the
+clock to that moment and opens Sky from Earth on it. Until you choose a place, one in the computer's time zone is used.
 
-- **Solve transfer.** Takes both planets from the sim's N-body ephemeris (the departure
-  planet at departure, the target at arrival) and solves **Lambert's problem** around the
-  Sun (universal variables, bracketed Newton). It reports the hyperbolic excess speeds at
-  both ends, the launch energy **C3 = v∞²**, and the **Δv** to leave a low circular parking
-  orbit and to be captured into one: Δv = √(v∞² + 2μ/r) − √(μ/r).
-- **The 3-D view.** The transfer arc is drawn in the scene (the solved conic, propagated
-  exactly), with both planets where they will be. **Fly this transfer** runs the clock
-  through it with a virtual craft riding the arc.
-- **Porkchop plot.** Sweeps a grid of departure × arrival dates around the chosen date,
-  coloured by C3 or total Δv, with C3 contours. Click any cell to load that transfer.
-
-**`LambertTest`** checks the solver against Curtis' Example 5.2 and a Hohmann transfer, and
-that every solution, propagated exactly, lands on its target. It also checks the real
-**Perseverance** dates (launch 2020-07-30, arrival 2021-02-18). The planner gives
-**C3 = 14.46 km²/s²**; the mission's launch C3 was ≈14.5. The 2020 window's minimum falls on
-2020-07-20.
+Showers use the IMO's solar longitudes and hourly rates, reduced by the radiant's height and the hours from the peak.
+**`TonightTest`** checks sunset and sunrise, the 2024 total solar eclipse at Niagara Falls (and its absence from Sydney), and
+the lunar eclipses of 2024 and 2025 against almanac values.
 
 ## Sky events
 
@@ -1102,7 +1095,7 @@ src/Missions.java                the mission catalogue and timelines
 src/SpacecraftTrack.java         track files: segments, Hermite interpolation, thinning
 src/ApolloReconstruction.java    Apollo 8/11/13/17 rebuilt by integration + targeting
 src/Lambert.java                 Lambert's problem (universal variables)
-src/TransferPlanner.java         transfer planner panel, porkchop plot, 3-D transfer arc
+src/Tonight.java, TonightPanel.java  tonight's sky from the observer's place, and its panel
 src/EventFinder.java             conjunctions, oppositions, elongations, transits, occultations…
 src/SolarEclipse.java            solar eclipses on the ground: shadow, path, limits, local circumstances
 src/EventsPanel.java             the "Next events" panel

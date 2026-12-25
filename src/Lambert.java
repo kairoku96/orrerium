@@ -5,8 +5,7 @@
  * with a bracketed Newton/bisection iteration on the universal anomaly parameter z so it
  * converges for elliptic, parabolic and hyperbolic transfers alike.
  *
- * <p>Units are whatever {@code mu} is given in (the planner uses AU and days, the rendezvous
- * code km and seconds). Returns {@code null} when no single-revolution solution exists (e.g. a
+ * <p>Units are whatever {@code mu} is given in (the Apollo rendezvous code uses km and seconds). Returns {@code null} when no single-revolution solution exists (e.g. a
  * transfer angle of exactly 180°, where the plane is undefined).
  */
 final class Lambert {

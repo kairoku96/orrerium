@@ -265,7 +265,10 @@ public class SolarSystemSimulation extends JPanel
             lessonSized = -1;
             lessonSize = 1;
             lessonSymbol = 0;
-            bodyNamesOn = true;
+            bodyNamesOn = cometTailsOn = true;
+            plainSheet = false;
+            sunShown = true;
+            scaleBarOn = true;
             lunaSpinHeld = Double.NaN;
             computeBarycenter();
             updateTimeScaleLabel();
@@ -475,6 +478,10 @@ public class SolarSystemSimulation extends JPanel
         public double enlargement() { return lessonSize; }
         public void symbolSize(double px) { lessonSymbol = px; }
         public void bodyNames(boolean on) { bodyNamesOn = on; }
+        public void cometTails(boolean on) { cometTailsOn = on; }
+        public void plainSheet(boolean on) { plainSheet = on; }
+        public void sunShown(boolean on) { sunShown = on; }
+        public void scaleBar(boolean on) { scaleBarOn = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
             if (!hold) return;
@@ -684,6 +691,27 @@ public class SolarSystemSimulation extends JPanel
     private double lessonSymbol;
     /** Small names beside moons and comets; off in the guided lessons, which write their own. */
     private boolean bodyNamesOn = true;
+    /** The simulation's own comet tails; off where a lesson draws them itself. */
+    private boolean cometTailsOn = true;
+    /** The lesson step is a diagram, not a place in space (see {@link #paintSheet}). */
+    private boolean plainSheet = false;
+    /** Off while a lesson has another star in the Sun's place. */
+    private boolean sunShown = true;
+    /** Off in a lesson step whose bodies are drawn at a made-up size. */
+    private boolean scaleBarOn = true;
+    private boolean onSheet() { return plainSheet && lessonActive() && shot == null; }
+
+    /** The background of a lesson's diagram: a slate sheet, lit in the middle, with faint squares. */
+    private static void paintSheet(Graphics2D g, int w, int h) {
+        Paint old = g.getPaint();
+        g.setPaint(new RadialGradientPaint(w / 2f, h / 2f, Math.max(1f, (float) Math.hypot(w, h) / 2), new float[]{0, 1},
+                new Color[]{new Color(45, 56, 82), new Color(25, 32, 50)}));
+        g.fillRect(0, 0, w, h);
+        g.setPaint(new Color(255, 255, 255, 9));
+        for (int x = w / 2 % 40; x < w; x += 40) g.fillRect(x, 0, 1, h);
+        for (int y = h / 2 % 40; y < h; y += 40) g.fillRect(0, y, w, 1);
+        g.setPaint(old);
+    }
     /** The radius (px) a lesson never lets planet {@code i} shrink below; bigger planets have bigger symbols. */
     private double symbolPx(int i) {
         if (lessonSymbol <= 0) return i == EARTH_INDEX ? 6 : 5;
@@ -911,15 +939,14 @@ public class SolarSystemSimulation extends JPanel
     /** Plays spacecraft missions: trails, markers, the mission panel, auto camera and pacing. */
     final MissionPlayer missionPlayer = new MissionPlayer(new MissionHost());
 
-    /** Docked transfer planner and sky-events panels (created with the window; null head-less). */
-    TransferPlanner transferPlanner;
+    /** Docked sky-events and tonight's-sky panels (created with the window; null head-less). */
     EventsPanel eventsPanel;
+    TonightPanel tonightPanel;
 
     /** Show one of the docked tool panels (or none), keeping the lesson panel as it is. */
     void showDockPanel(JComponent which) {
-        if (transferPlanner != null) transferPlanner.setVisible(which == transferPlanner);
         if (eventsPanel != null) eventsPanel.setVisible(which == eventsPanel);
-        if (which == transferPlanner && transferPlanner != null) transferPlanner.open();
+        if (tonightPanel != null) tonightPanel.setVisible(which == tonightPanel);
         Container p = getParent();
         if (p != null) { p.revalidate(); p.repaint(); }
         repaint();
@@ -1096,6 +1123,8 @@ public class SolarSystemSimulation extends JPanel
     /** The planetarium view of the real sky from a place on Earth (see {@link SkyView}). */
     SkyView skyView;
     boolean skyViewActive = false;
+    /** View > Show advanced tools: the menus list the specialist tools too. */
+    boolean advancedTools = false;
 
     SkyView skyView() {
         if (skyView == null) {
@@ -1742,7 +1771,7 @@ public class SolarSystemSimulation extends JPanel
         if (!moonViewActive) return;
         moonViewActive = false;
         moonView.close();
-        simulationPaused = moonOldPaused;
+        simulationPaused |= moonOldPaused;     // stopped since then (at an event, say): it stays stopped
         setTimeScaleAndSync(moonOldScale);
         repaint();
     }
@@ -3846,10 +3875,16 @@ public class SolarSystemSimulation extends JPanel
             synchronized (meterSums) { meterSums[0] = meterSums[1] = meterSums[2] = 0; }
         }
 
-        lastPaint3D = !earthExplorerActive && !skyViewActive && !moonViewActive;
+        lastPaint3D = !earthExplorerActive && !skyViewActive && !moonViewActive && !onSheet();
         if (moonViewActive) { moonView.paint(g2, getWidth(), getHeight()); return; }
         // Google-Earth-style surface explorer takes over the whole canvas when active.
         if (earthExplorerActive) { drawEarthExplorer(g2); return; }
+        // So does a lesson's diagram.
+        if (onSheet()) {
+            paintSheet(g2, getWidth(), getHeight());
+            lessonStudio.paintOverlay(g2, getWidth(), getHeight());
+            return;
+        }
         // The planetarium likewise takes over the canvas.
         if (skyViewActive) {
             skyView().paint(g2, getWidth(), getHeight());
@@ -3865,7 +3900,7 @@ public class SolarSystemSimulation extends JPanel
         double sunWorldY = sunBarycenterY + (alien == null ? 0 : alienAt[1]);
         double sunWorldZ = alien == null ? 0 : alienAt[2];
         double sunR = discRadiusPx(alien == null ? SUN_RADIUS_M : alien.radius() * SUN_RADIUS_M, sunWorldX, sunWorldY, sunWorldZ);
-        boolean sunVisible = inFront(sunWorldX, sunWorldY, sunWorldZ);   // behind the camera when zoomed onto a day-side
+        boolean sunVisible = (sunShown || !lessonActive()) && inFront(sunWorldX, sunWorldY, sunWorldZ);   // behind the camera when zoomed onto a day-side
         double sunCX = projX(sunWorldX, sunWorldY, sunWorldZ);
         double sunCY = projY(sunWorldX, sunWorldY, sunWorldZ);
         double sunXpix = sunCX - sunR;
@@ -4202,11 +4237,9 @@ public class SolarSystemSimulation extends JPanel
             drawVelocityVectors(g2, cx, cy);
         }
 
-        // Spacecraft: trails and markers of the playing mission (and of any craft in flight),
-        // and the planner's transfer arc.
+        // Spacecraft: trails and markers of the playing mission (and of any craft in flight).
         if (!lost && !lessonActive() && !((cinematicFrame || shot != null) && !showLabels)) {   // spacecraft markers go with the labels
             missionPlayer.paintScene(g2);
-            if (transferPlanner != null && transferPlanner.isVisible()) transferPlanner.paintScene(g2);
         }
 
         // The scene is complete: draw its bodies and lay the overlay over them.
@@ -4236,7 +4269,7 @@ public class SolarSystemSimulation extends JPanel
         // During a lesson its annotations and readouts take the place of the sim's own HUD panels.
         if (lessonActive()) {
             lessonStudio.paintOverlay(g2, getWidth(), getHeight());
-            drawDynamicScale(g2, getHeight());
+            if (scaleBarOn) drawDynamicScale(g2, getHeight());
             return;
         }
 
@@ -5700,7 +5733,7 @@ public class SolarSystemSimulation extends JPanel
             if (!inFront(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z)) continue;   // nucleus behind camera
             double px = projX(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z), py = projY(sb.x + sunBarycenterX, sb.y + sunBarycenterY, sb.z);
 
-            if (sb.comet) drawCometTail(g2, sb, px, py, sunSX, sunSY);
+            if (sb.comet && cometTailsOn) drawCometTail(g2, sb, px, py, sunSX, sunSY);
 
             double r = sb.comet ? 2.6 : 2.4;
             g2.setColor(sb.color);

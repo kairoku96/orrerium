@@ -214,6 +214,13 @@ public final class LessonStudio extends JPanel {
         /** How big the planets' symbols are where their true discs are too small to see (px: the Earth's radius); 0: a few pixels. */
         double symbolPx;
         Step symbols(double px) { symbolPx = px; return this; }
+        /** A diagram of something that isn't out in space (an atom, a telescope's picture): drawn on a plain sheet, without sky, Sun or scale bar. */
+        boolean diagram;
+        Step diagram() { diagram = true; return this; }
+        /** Bodies drawn at a made-up size: no scale bar, which would give them a wrong one. */
+        boolean notToScale;
+        Step notToScale() { notToScale = true; return this; }
+        boolean onSheet() { return diagram || base != null && base.diagram; }
         /** The camera goal moves with the clock: hold the view exactly on it once there, however fast time runs. */
         boolean locked;
         Step locked() { locked = true; return this; }
@@ -293,7 +300,8 @@ public final class LessonStudio extends JPanel {
     /** Catalogue positions of the lessons in {@link #buildLessons}. */
     static final int SKY = 0, ANGULAR = 1, TELESCOPE = 2, ORBITS = 3, WEIGH = 4, LIGHT = 5, BLACKBODY = 6,
             PROJECT1 = 7, MAGNITUDE = 8, PARALLAX = 9, WOBBLE = 10, TITAN = 11,
-            MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16;
+            MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16,
+            TIDES = 17, RINGS = 18, COMETS = 19, FORMATION = 20;
 
     /** Every lesson with all of its steps; courses pick from these. */
     static List<LessonDef> buildLessons(Host host) {
@@ -314,7 +322,11 @@ public final class LessonStudio extends JPanel {
                 new RetrogradeLesson(host).build(),
                 new ScaleLesson(host).build(),
                 new JupiterMoonsLesson(host).build(),
-                new KirkwoodLesson(host).build());
+                new KirkwoodLesson(host).build(),
+                new TidesLesson(host).build(),
+                new RingsLesson(host).build(),
+                new CometsLesson(host).build(),
+                new FormationLesson(host).build());
     }
 
     /** One lesson of a course: which catalogue lesson, the steps it keeps, and an optional new title, subtitle and blurb. */
@@ -362,6 +374,7 @@ public final class LessonStudio extends JPanel {
                                     null, "Using orbits to find mass",
                                     "Race the planets around the Sun, switch off gravity, and weigh Jupiter using only its "
                                   + "moons."),
+                            new Entry(TIDES, GUIDED),                   // Day 12
                             new Entry(LIGHT, GUIDED,
                                     "Luminosity & Flux", "Why sunlight is weaker farther out",
                                     "Put a bubble around the Sun and count the light going through it, then watch the same "
@@ -378,8 +391,11 @@ public final class LessonStudio extends JPanel {
                                     null, "Bigger mirrors, sharper pictures",
                                     "Widen a mirror until Neptune appears, split Pluto from its moon, and see why "
                                   + "telescopes go on mountains and into space."),
+                            new Entry(FORMATION, GUIDED),               // Day 18
                             new Entry(JUPITER_MOONS, GUIDED),           // Days 25-27
+                            new Entry(RINGS, GUIDED),                   // Days 25-27
                             new Entry(KIRKWOOD, GUIDED),                // Day 28
+                            new Entry(COMETS, GUIDED),                  // Days 28-29
                             new Entry(WOBBLE, GUIDED,
                                     null, "Finding planets around other stars",
                                     "Watch the Sun wobble as Jupiter tugs on it, see its light shift, and catch a planet "
@@ -785,7 +801,7 @@ public final class LessonStudio extends JPanel {
         boolean first = stepIdx < 0;
         Step s = lesson.steps.get(i), prev = first || stepIdx >= n ? null : lesson.steps.get(stepIdx);
         // Switching between the sky and the 3-D view: keep the old picture to dissolve from.
-        fadeFrom = prev != null && prev.sky != s.sky ? snapshotCanvas() : null;
+        fadeFrom = prev != null && (prev.sky != s.sky || prev.onSheet() != s.onSheet()) ? snapshotCanvas() : null;
         if (prev != s) keepPicture(prev);
         if (pageOpen) closePages();
         if (review != null && prev != null && home(prev) != home(s)) {      // the next question's lesson starts afresh too
@@ -813,6 +829,10 @@ public final class LessonStudio extends JPanel {
             host.enlarge(s.sizedPlanet, sizeNow);
             host.symbolSize(s.symbolPx);
             host.bodyNames(!s.guided);
+            host.cometTails(true);
+            host.plainSheet(s.onSheet());
+            host.sunShown(true);
+            host.scaleBar(!(s.notToScale || s.base != null && s.base.notToScale));
         }
         if (s.base != null) { s.base.predict.reset(); s.base.predict.skipped = s.quiz.solved; }   // its scene keeps the answer back
         if (s.guided) overlay.hud.boxes.clear();                       // labels needn't keep clear of the last step's boxes
@@ -2619,6 +2639,14 @@ public final class LessonStudio extends JPanel {
         void symbolSize(double px);
         /** Whether the simulation writes its own small names beside moons and comets (guided steps write theirs). */
         void bodyNames(boolean on);
+        /** Whether the simulation draws its own tails on comets (on again at each step). */
+        void cometTails(boolean on);
+        /** Draw a plain sheet in place of the sky and everything in it: for a diagram. */
+        void plainSheet(boolean on);
+        /** Whether the Sun and its glare are drawn (on again at each step): off while another star has its place. */
+        void sunShown(boolean on);
+        /** Whether the scale bar is drawn (on again at each step). */
+        void scaleBar(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
         void holdMoonSpin(boolean hold);
         /** Paint the Moon's face as seen from Earth now, north up, as a disc at (cx, cy): for insets. */
@@ -2797,7 +2825,7 @@ public final class LessonStudio extends JPanel {
             r3.tidy = courseCode().equals("AST101");
             r3.keepClear = hud.boxes;
             hud.noteLift = presenting ? 44 : 0;
-            double[] sun = s.sky ? null : host.sunDisc();
+            double[] sun = s.sky || s.onSheet() ? null : host.sunDisc();
             if (sun != null) r3.occluder(sun[0], sun[1], sun[2], sun[3] / u);
             hud.clear();
             if (s.scene != null) s.scene.draw(r3, hud, simT);
@@ -2924,6 +2952,14 @@ public final class LessonStudio extends JPanel {
             }
         }
 
+        static final class Star extends Prim {
+            final double t, sin; final double[] m; final boolean body;
+            Star(double t, double[] m, double sin, boolean body, double d) {
+                this.t = t; this.m = m; this.sin = sin; this.body = body; depth = d; sx = m[2] / m[8]; sy = m[5] / m[8];
+            }
+            void draw(Graphics2D g) { StarDisc.paint(g, t, m, sin, body); }
+        }
+
         static final class Text extends Prim {
             final String s; final double x, y; final Color c; final Font f; final boolean box;
             Text(String s, double x, double y, Color c, Font f, boolean box) {
@@ -3017,6 +3053,27 @@ public final class LessonStudio extends JPanel {
         void glow(double[] p, double worldR, Color c, double bias) {
             if (!proj(p[0], p[1], p[2], pa)) return;
             prims.add(new Glow(pa[0], pa[1], worldR * pa[3], pa[2] + bias, c));
+        }
+
+        /** A star of radius R and surface temperature {@code kelvin}, drawn as the Sun is, with its glow (see {@link StarDisc}). */
+        void star(double[] c, double R, double kelvin) { star(c, R, kelvin, true); }
+        /** The same glow for the real Sun, which the simulation draws. */
+        void sunGlow(double[] c, double R) { star(c, R, SolarDisc.T_EFF, false); }
+        /** A star with a disc of {@code px} pixels, wherever the camera is. */
+        void starDot(double[] c, double px, double kelvin) { if (proj(c[0], c[1], c[2], pa)) star(c, px / pa[3], kelvin); }
+        private void star(double[] c, double R, double kelvin, boolean body) {
+            double dx = ex - c[0], dy = ey - c[1], dz = ez - c[2], D = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (D <= 1.02 * R) return;
+            dx /= D; dy /= D; dz /= D;
+            // The outline is a circle a little toward the eye from the centre: its middle and two radii at right angles.
+            double f = R * R / D, q = R * Math.sqrt(1 - R * R / (D * D)), h = Math.hypot(dx, dy);
+            double[] a = h > 1e-6 ? new double[]{-dy / h, dx / h, 0} : new double[]{1, 0, 0};
+            double[] b = {dy * a[2] - dz * a[1], dz * a[0] - dx * a[2], dx * a[1] - dy * a[0]};
+            double mx = c[0] + f * dx, my = c[1] + f * dy, mz = c[2] + f * dz;
+            double[] o = new double[4], u = new double[4], v = new double[4];
+            if (!proj(mx, my, mz, o) || !proj(mx + q * a[0], my + q * a[1], mz + q * a[2], u) || !proj(mx + q * b[0], my + q * b[1], mz + q * b[2], v)) return;
+            prims.add(new Star(kelvin, new double[]{u[0] * u[2] - o[0] * o[2], v[0] * v[2] - o[0] * o[2], o[0] * o[2],
+                    u[1] * u[2] - o[1] * o[2], v[1] * v[2] - o[1] * o[2], o[1] * o[2], u[2] - o[2], v[2] - o[2], o[2]}, R / D, body, o[2] - R));
         }
 
         /** Shading callback: outward normal and mu = cos(angle to the viewer). */
