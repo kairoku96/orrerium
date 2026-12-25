@@ -557,7 +557,9 @@ final class AppWindow {
                 scrolling("""
                         Controls:
                         - Mouse wheel / + -: Fly the camera in/out
-                          (nearer a body, it slows as the surface comes up)
+                          (nearer a body, it slows as the surface comes up;
+                          farther out, it goes on among the stars, where
+                          a click picks a star and G goes to one)
                         - Drag: Orbit the view (flick to let it coast)
                         - [ ]: Tilt   , .: Turn   \\: Back to top-down
                         - Ctrl + wheel: Change time speed

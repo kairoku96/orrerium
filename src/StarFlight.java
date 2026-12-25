@@ -107,6 +107,15 @@ final class StarFlight {
         held.clear();
     }
 
+    /** Be at a place, still: the ordinary view has the camera (see SolarSystemSimulation.seeAfar). */
+    void place(double[] at) {
+        System.arraycopy(at, 0, eye, 0, 3);
+        speed[0] = speed[1] = speed[2] = wheel = pace = 0;
+        ride = null;
+        trip = null;
+        look();
+    }
+
     /** The distance the speed goes by: to the nearest surface or star. */
     double near() { return Math.max(1, Math.min(height, Math.max(0, starAway - (star < 0 ? 0 : STAR_NEAREST * host.starRadius(star))))); }
 
