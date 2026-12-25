@@ -76,6 +76,10 @@ final class StudyGuide {
                     "Say when a comet grows a tail, and why",
                     "Work out which way its tail points",
                     "Explain why meteor showers come back each year");
+            case LessonStudio.FORMATION -> List.of(
+                    "Describe the pattern in the planets' orbits",
+                    "Explain how a cloud became a flat disc",
+                    "Say why giant planets formed far from the Sun");
             case LessonStudio.WOBBLE -> List.of(
                     "Explain why a star with a planet wobbles",
                     "Describe two ways to find a planet we can't see",
@@ -128,6 +132,7 @@ final class StudyGuide {
             term("first quarter", "The Moon's phase about a week after new moon, a quarter of the way round. Half of its face is lit."),
             everyday("flux", "How much light lands on each square metre. It gets weaker as you move away from the star."),
             everyday("focus", "One of two special points inside an ellipse. The Sun is at one focus of every planet's orbit.", "foci"),
+            term("frost line", "The distance from a young star past which water froze to ice. The Sun's was between Mars and Jupiter."),
             term("full moon", "The phase when the Moon is on the far side of Earth from the Sun, and we see its whole lit face."),
             term("greenhouse effect", "The way a planet's air lets sunlight in but slows the heat going back out, which keeps it warmer."),
             term("habitable zone", "The distances from a star where a planet like Earth could have liquid water.", "habitable zones"),
@@ -158,6 +163,7 @@ final class StudyGuide {
             everyday("seeing", "The blur that moving air gives a telescope's picture."),
             term("shepherd moon", "A small moon whose gravity keeps the edge of a ring sharp.", "shepherd moons"),
             term("solar eclipse", "When the Moon's shadow falls on Earth. It can only happen at new moon.", "solar eclipses"),
+            term("solar nebula", "The turning cloud of gas and dust that the Sun and planets formed from, 4.6 billion years ago."),
             term("solar wind", "A thin stream of tiny particles that blows outward from the Sun all the time."),
             term("spring tides", "The biggest tides, around new moon and full moon, when the Sun and Moon pull in line.", "spring tide"),
             term("Stefan–Boltzmann law", "Hotter things give off far more light: twice the temperature gives 16 times the light from each square metre."),

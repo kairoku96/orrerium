@@ -294,7 +294,7 @@ public final class LessonStudio extends JPanel {
     static final int SKY = 0, ANGULAR = 1, TELESCOPE = 2, ORBITS = 3, WEIGH = 4, LIGHT = 5, BLACKBODY = 6,
             PROJECT1 = 7, MAGNITUDE = 8, PARALLAX = 9, WOBBLE = 10, TITAN = 11,
             MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16,
-            TIDES = 17, RINGS = 18, COMETS = 19;
+            TIDES = 17, RINGS = 18, COMETS = 19, FORMATION = 20;
 
     /** Every lesson with all of its steps; courses pick from these. */
     static List<LessonDef> buildLessons(Host host) {
@@ -318,7 +318,8 @@ public final class LessonStudio extends JPanel {
                 new KirkwoodLesson(host).build(),
                 new TidesLesson(host).build(),
                 new RingsLesson(host).build(),
-                new CometsLesson(host).build());
+                new CometsLesson(host).build(),
+                new FormationLesson(host).build());
     }
 
     /** One lesson of a course: which catalogue lesson, the steps it keeps, and an optional new title, subtitle and blurb. */
@@ -383,6 +384,7 @@ public final class LessonStudio extends JPanel {
                                     null, "Bigger mirrors, sharper pictures",
                                     "Widen a mirror until Neptune appears, split Pluto from its moon, and see why "
                                   + "telescopes go on mountains and into space."),
+                            new Entry(FORMATION, GUIDED),               // Day 18
                             new Entry(JUPITER_MOONS, GUIDED),           // Days 25-27
                             new Entry(RINGS, GUIDED),                   // Days 25-27
                             new Entry(KIRKWOOD, GUIDED),                // Day 28

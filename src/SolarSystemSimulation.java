@@ -883,15 +883,14 @@ public class SolarSystemSimulation extends JPanel
     /** Plays spacecraft missions: trails, markers, the mission panel, auto camera and pacing. */
     final MissionPlayer missionPlayer = new MissionPlayer(new MissionHost());
 
-    /** Docked transfer planner and sky-events panels (created with the window; null head-less). */
-    TransferPlanner transferPlanner;
+    /** Docked sky-events and tonight's-sky panels (created with the window; null head-less). */
     EventsPanel eventsPanel;
+    TonightPanel tonightPanel;
 
     /** Show one of the docked tool panels (or none), keeping the lesson panel as it is. */
     void showDockPanel(JComponent which) {
-        if (transferPlanner != null) transferPlanner.setVisible(which == transferPlanner);
         if (eventsPanel != null) eventsPanel.setVisible(which == eventsPanel);
-        if (which == transferPlanner && transferPlanner != null) transferPlanner.open();
+        if (tonightPanel != null) tonightPanel.setVisible(which == tonightPanel);
         Container p = getParent();
         if (p != null) { p.revalidate(); p.repaint(); }
         repaint();
@@ -1068,6 +1067,8 @@ public class SolarSystemSimulation extends JPanel
     /** The planetarium view of the real sky from a place on Earth (see {@link SkyView}). */
     SkyView skyView;
     boolean skyViewActive = false;
+    /** View > Show advanced tools: the menus list the specialist tools too. */
+    boolean advancedTools = false;
 
     SkyView skyView() {
         if (skyView == null) {
@@ -3440,11 +3441,9 @@ public class SolarSystemSimulation extends JPanel
             drawVelocityVectors(g2, cx, cy);
         }
 
-        // Spacecraft: trails and markers of the playing mission (and of any craft in flight),
-        // and the planner's transfer arc.
+        // Spacecraft: trails and markers of the playing mission (and of any craft in flight).
         if (!lessonActive() && !((cinematicFrame || shot != null) && !showLabels)) {   // spacecraft markers go with the labels
             missionPlayer.paintScene(g2);
-            if (transferPlanner != null && transferPlanner.isVisible()) transferPlanner.paintScene(g2);
         }
 
         // The scene is complete: draw its bodies and lay the overlay over them.

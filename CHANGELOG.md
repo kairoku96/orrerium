@@ -11,10 +11,12 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Help > What's new lists the changes in each version.
 - AST101 lessons are rewritten for first-year students: each step asks a question, lets you predict the answer, then plays it out in the scene.
 - AST101 study tools: goals for each lesson, a recap with pictures, a glossary you can click from the steps, practice on missed questions and a ten-question exam review.
-- Three new AST101 lessons: Tides, Saturn's Rings, and Comets and Shooting Stars.
+- Tonight's sky (Simulation menu): choose your place to see which planets are up tonight, when and where to look, the Moon, and the meteor showers and eclipses coming your way. Show me opens each one in Sky from Earth.
+- Four new AST101 lessons: Tides, How the Solar System Formed, Saturn's Rings, and Comets and Shooting Stars.
 - Sky from Earth shows the Milky Way as measured by the Gaia spacecraft, with many more faint stars.
 
 ### Improved
+- Simpler menus: the transfer planner is gone, and the orbit overlays and the Sun's wobble are hidden until you turn on View > Show advanced tools.
 - Sky from Earth gets its daylight, twilight and moonlight from a physical model of the air.
 - The 3-D view runs at your display's refresh rate, and visiting a planet for the first time no longer freezes the picture.
 - Smoother shading, without bands, at the edge of night and in haze.

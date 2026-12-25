@@ -1617,6 +1617,12 @@ final class SkyView {
 
     private void ensureFrame(double t) { if (t != frameT || H == null) computeFrame(t); }
 
+    /** {@link #bodyInfo} without working out how faint a star the sky lets through: for searches over many times. */
+    double[] quick(String name, double t) {
+        probing = true;
+        try { return bodyInfo(name, t); } finally { probing = false; }
+    }
+
     /**
      * What the observer sees of a named Sun / Moon / planet / moon, or a bright star by its
      * proper name, at sim time {@code t}: {apparent altitude°, azimuth°, RA (h, of date),
@@ -1910,6 +1916,14 @@ final class SkyView {
             JOptionPane.showMessageDialog(host.component(), "Latitude and longitude must be numbers in degrees.",
                     "Observer location", JOptionPane.WARNING_MESSAGE);
         }
+    }
+
+    /** Whether the user ever chose a place, or it is still the default. */
+    boolean placeChosen() { return Files.isRegularFile(settingsFile()); }
+    /** Until a place is chosen, one from the list in the computer's own time zone (not saved). */
+    void guessPlace() {
+        String z = java.time.ZoneId.systemDefault().getId();
+        for (Object[] p : PLACES) if (p[3].equals(z)) { setLocation((String) p[0], (Double) p[1], (Double) p[2], false); return; }
     }
 
     private static Path settingsFile() {

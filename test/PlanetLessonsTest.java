@@ -64,4 +64,31 @@ class PlanetLessonsTest {
         double[] tail = LessonKit.norm(LessonKit.sub(dust, comet)), out = LessonKit.norm(comet);
         assertTrue(LessonKit.dot(tail, out) > 0.9);
     }
+
+    /** A turning cloud ends as a thin disc that turns much faster; one that isn't turning all falls into the Sun. */
+    @Test
+    void aTurningCloudBecomesADisc() {
+        double[][] still = FormationLesson.cloud(1500, false), turning = FormationLesson.cloud(1500, true);
+        assertEquals(1, FormationLesson.shape(turning)[0], 0.06);
+        double[] spinBefore = new double[turning.length];
+        for (int i = 0; i < turning.length; i++) spinBefore[i] = turning[i][0] * turning[i][4] - turning[i][1] * turning[i][3];
+        for (double[][] g : new double[][][]{still, turning})
+            for (int i = 0; i < g.length; i++) for (int k = 0; g[i] != null && k < 6000; k++) if (!FormationLesson.fall(g[i], 0.0025)) g[i] = null;
+        assertEquals(0, java.util.Arrays.stream(still).filter(java.util.Objects::nonNull).count());
+        double[] s = FormationLesson.shape(turning);
+        assertTrue(s[0] < 0.08, "height " + s[0]);
+        assertTrue(s[1] > 2, "speed-up " + s[1]);
+        int left = 0;
+        for (int i = 0; i < turning.length; i++) if (turning[i] != null) {
+            left++;
+            assertEquals(spinBefore[i], turning[i][0] * turning[i][4] - turning[i][1] * turning[i][3], 1e-9);    // angular momentum kept
+        }
+        assertTrue(left > turning.length / 4, left + " left");
+    }
+
+    @Test
+    void theFrostLineIsBetweenMarsAndJupiter() {
+        assertEquals(3.5, FormationLesson.frostLine(1), 0.05);
+        assertEquals(4, FormationLesson.frostLine(16) / FormationLesson.frostLine(1), 1e-9);
+    }
 }
