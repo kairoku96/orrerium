@@ -376,6 +376,7 @@ final class WobbleLesson extends LessonKit {
                 .reviews("Does the Sun stay still?")
                 .unit(AU)
                 .cam(() -> new double[]{BIN_C[0] * AU, BIN_C[1] * AU, 0.6 * AU, 42, 180, BIN_C[2] * AU})
+                .notToScale()
                 .enter(() -> { host.showOnly(null); host.setOrbits(false, false); host.setTime(0); })
                 .quiz("Which star is heavier?", 0,
                       "The heavier one moves less, like a heavy child near the middle of a seesaw. Star A's circle is half as big, "
@@ -393,8 +394,7 @@ final class WobbleLesson extends LessonKit {
                         for (int i = 0; i < 120; i++) ring[i] = add(BIN_C, v(q * Math.cos(2 * Math.PI * i / 120), q * Math.sin(2 * Math.PI * i / 120), 0));
                         r.polyline(ring, true, alpha(col, 190), 2f, false);
                         double[] p = add(BIN_C, v(sg * q * Math.cos(a), sg * q * Math.sin(a), 0));
-                        r.glow(p, 0.09, alpha(col, 110), 0.2);
-                        r.sphere(p, 0.045, 20, 40, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.55 + 0.45 * mu));
+                        r.star(p, 0.045, k == 0 ? 11000 : 4000);
                         r.labelBelow(p, 0.045, k == 0 ? "star A" : "star B", col, 14f);
                     }
                     double k = 0.025;

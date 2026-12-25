@@ -281,9 +281,7 @@ final class MagnitudeLesson extends LessonKit {
     }
 
     void ball(LessonStudio.R3 r, double T) {
-        Color col = starColor(T);
-        r.glow(ATOM, 0.46, alpha(col, 120), 0.5);
-        r.sphere(ATOM, 0.24, 36, 72, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+        r.star(ATOM, 0.24, T);
     }
 
     void guided(List<LessonStudio.Step> s) {
@@ -460,8 +458,7 @@ final class MagnitudeLesson extends LessonKit {
                     for (int i = 0; i < 4; i++) {
                         double[] p = add(ATOM, v(0.55 - 0.37 * i, 0, 0));
                         Color col = starColor(T[i]);
-                        r.glow(p, 0.2, alpha(col, 110), 0.5);
-                        r.sphere(p, 0.11, 24, 48, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+                        r.star(p, 0.11, T[i]);
                         r.labelBelow(p, 0.11, n[i], col, 14f);
                     }
                 }));

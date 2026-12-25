@@ -831,6 +831,7 @@ public final class LessonStudio extends JPanel {
             host.bodyNames(!s.guided);
             host.cometTails(true);
             host.plainSheet(s.onSheet());
+            host.sunShown(true);
             host.scaleBar(!(s.notToScale || s.base != null && s.base.notToScale));
         }
         if (s.base != null) { s.base.predict.reset(); s.base.predict.skipped = s.quiz.solved; }   // its scene keeps the answer back
@@ -2642,6 +2643,8 @@ public final class LessonStudio extends JPanel {
         void cometTails(boolean on);
         /** Draw a plain sheet in place of the sky and everything in it: for a diagram. */
         void plainSheet(boolean on);
+        /** Whether the Sun and its glare are drawn (on again at each step): off while another star has its place. */
+        void sunShown(boolean on);
         /** Whether the scale bar is drawn (on again at each step). */
         void scaleBar(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
@@ -2949,6 +2952,14 @@ public final class LessonStudio extends JPanel {
             }
         }
 
+        static final class Star extends Prim {
+            final double t, sin; final double[] m; final boolean body;
+            Star(double t, double[] m, double sin, boolean body, double d) {
+                this.t = t; this.m = m; this.sin = sin; this.body = body; depth = d; sx = m[2] / m[8]; sy = m[5] / m[8];
+            }
+            void draw(Graphics2D g) { StarDisc.paint(g, t, m, sin, body); }
+        }
+
         static final class Text extends Prim {
             final String s; final double x, y; final Color c; final Font f; final boolean box;
             Text(String s, double x, double y, Color c, Font f, boolean box) {
@@ -3042,6 +3053,27 @@ public final class LessonStudio extends JPanel {
         void glow(double[] p, double worldR, Color c, double bias) {
             if (!proj(p[0], p[1], p[2], pa)) return;
             prims.add(new Glow(pa[0], pa[1], worldR * pa[3], pa[2] + bias, c));
+        }
+
+        /** A star of radius R and surface temperature {@code kelvin}, drawn as the Sun is, with its glow (see {@link StarDisc}). */
+        void star(double[] c, double R, double kelvin) { star(c, R, kelvin, true); }
+        /** The same glow for the real Sun, which the simulation draws. */
+        void sunGlow(double[] c, double R) { star(c, R, SolarDisc.T_EFF, false); }
+        /** A star with a disc of {@code px} pixels, wherever the camera is. */
+        void starDot(double[] c, double px, double kelvin) { if (proj(c[0], c[1], c[2], pa)) star(c, px / pa[3], kelvin); }
+        private void star(double[] c, double R, double kelvin, boolean body) {
+            double dx = ex - c[0], dy = ey - c[1], dz = ez - c[2], D = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (D <= 1.02 * R) return;
+            dx /= D; dy /= D; dz /= D;
+            // The outline is a circle a little toward the eye from the centre: its middle and two radii at right angles.
+            double f = R * R / D, q = R * Math.sqrt(1 - R * R / (D * D)), h = Math.hypot(dx, dy);
+            double[] a = h > 1e-6 ? new double[]{-dy / h, dx / h, 0} : new double[]{1, 0, 0};
+            double[] b = {dy * a[2] - dz * a[1], dz * a[0] - dx * a[2], dx * a[1] - dy * a[0]};
+            double mx = c[0] + f * dx, my = c[1] + f * dy, mz = c[2] + f * dz;
+            double[] o = new double[4], u = new double[4], v = new double[4];
+            if (!proj(mx, my, mz, o) || !proj(mx + q * a[0], my + q * a[1], mz + q * a[2], u) || !proj(mx + q * b[0], my + q * b[1], mz + q * b[2], v)) return;
+            prims.add(new Star(kelvin, new double[]{u[0] * u[2] - o[0] * o[2], v[0] * v[2] - o[0] * o[2], o[0] * o[2],
+                    u[1] * u[2] - o[1] * o[2], v[1] * v[2] - o[1] * o[2], o[1] * o[2], u[2] - o[2], v[2] - o[2], o[2]}, R / D, body, o[2] - R));
         }
 
         /** Shading callback: outward normal and mu = cos(angle to the viewer). */

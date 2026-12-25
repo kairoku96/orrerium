@@ -266,6 +266,7 @@ public class SolarSystemSimulation extends JPanel
             lessonSymbol = 0;
             bodyNamesOn = cometTailsOn = true;
             plainSheet = false;
+            sunShown = true;
             scaleBarOn = true;
             lunaSpinHeld = Double.NaN;
             computeBarycenter();
@@ -478,6 +479,7 @@ public class SolarSystemSimulation extends JPanel
         public void bodyNames(boolean on) { bodyNamesOn = on; }
         public void cometTails(boolean on) { cometTailsOn = on; }
         public void plainSheet(boolean on) { plainSheet = on; }
+        public void sunShown(boolean on) { sunShown = on; }
         public void scaleBar(boolean on) { scaleBarOn = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
@@ -692,6 +694,8 @@ public class SolarSystemSimulation extends JPanel
     private boolean cometTailsOn = true;
     /** The lesson step is a diagram, not a place in space (see {@link #paintSheet}). */
     private boolean plainSheet = false;
+    /** Off while a lesson has another star in the Sun's place. */
+    private boolean sunShown = true;
     /** Off in a lesson step whose bodies are drawn at a made-up size. */
     private boolean scaleBarOn = true;
     private boolean onSheet() { return plainSheet && lessonActive() && shot == null; }
@@ -3143,7 +3147,7 @@ public class SolarSystemSimulation extends JPanel
         double sunWorldX = sunBarycenterX;
         double sunWorldY = sunBarycenterY;
         double sunR = discRadiusPx(SUN_RADIUS_M, sunWorldX, sunWorldY, 0);
-        boolean sunVisible = inFront(sunWorldX, sunWorldY, 0);   // behind the camera when zoomed onto a day-side
+        boolean sunVisible = (sunShown || !lessonActive()) && inFront(sunWorldX, sunWorldY, 0);   // behind the camera when zoomed onto a day-side
         double sunCX = projX(sunWorldX, sunWorldY, 0);
         double sunCY = projY(sunWorldX, sunWorldY, 0);
         double sunXpix = sunCX - sunR;
