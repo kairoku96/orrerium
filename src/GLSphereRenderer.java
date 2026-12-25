@@ -158,6 +158,8 @@ final class GLSphereRenderer implements GLEventListener {
         UmbraLight.Table umbra; double umbraScale;
         // The Sun's disc behind the air (SolarSystemSimulation.SunBehind), or null.
         SolarSystemSimulation.SunBehind sun;
+        // Another star's disc in place of the Sun's: its limb darkening and radiance (Sun = 1), or null.
+        StarSpace.Sun star;
         // Saturn's rings (see SolarSystemSimulation.drawSaturn), or ringLut null: the radial profile
         // (ARGB, inner to outer edge, alpha the face-on opacity), the edges in body radii, μ0 and
         // the orthographic view's μ, which face the Sun lights, pole·L, the photometry's
@@ -625,8 +627,9 @@ final class GLSphereRenderer implements GLEventListener {
         gl.glUniform1f(p.u("uIrr"), (float) s.irr);
         SolarSystemSimulation.SunBehind sb = s.emissive || s.atmo == null ? null : s.sun;
         if (s.sunLimb || sb != null) {
-            gl.glUniform1f(p.u("uSunL"), (float) SolarDisc.RADIANCE);
-            gl.glUniform3fv(p.u("uLimb"), SolarDisc.N + 1, SolarDisc.LIMB, 0);
+            gl.glUniform1f(p.u("uSunL"), (float) (SolarDisc.RADIANCE * (s.star == null ? 1 : s.star.radiance())));
+            gl.glUniform3fv(p.u("uLimb"), SolarDisc.N + 1, s.star == null ? SolarDisc.LIMB : s.star.limb(), 0);
+            gl.glUniform1f(p.u("uGrain"), s.star == null ? 1f : 0f);   // (no one has seen another star's granules)
         }
         gl.glUniform1i(p.u("uSunOn"), sb != null ? 1 : 0);
         if (sb != null) {
@@ -1248,7 +1251,7 @@ final class GLSphereRenderer implements GLEventListener {
         "uniform float uPre;\n" +
         // Sunlight at the body relative to 1 AU (Sphere.irr).
         "uniform float uIrr;\n" +
-        "uniform float uSunL;\n" +
+        "uniform float uSunL, uGrain;\n" +
         SolarDisc.GLSL +
         // The Sun's disc behind the air (mirror of SolarSystemSimulation.SunBehind): its
         // direction from the eye, squared chords {α, -, α + a pixel, the zone} with sin² α in y,
@@ -1525,7 +1528,7 @@ final class GLSphereRenderer implements GLEventListener {
         "  if (uEmissive == 1 && uSunLimb == 1){\n" +
           // The photosphere (SolarDisc): true radiance, limb darkening per channel, granulation.
         "    float cl = cos(lat), lo = lon - uSpin;\n" +
-        "    col = sunLimb(muV) * (uSunL * sunGranulation(vec3(cl*cos(lo), cl*sin(lo), sin(lat)), muV, uRad));\n" +
+        "    col = sunLimb(muV) * (uSunL * sunGranulation(vec3(cl*cos(lo), cl*sin(lo), sin(lat)), muV, uRad * uGrain));\n" +
         "  } else if (uEmissive == 1){\n" +
         "    LOAD_BASE\n" +
         "    col = base;\n" +

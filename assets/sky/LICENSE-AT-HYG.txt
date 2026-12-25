@@ -1,0 +1,7 @@
+star_distances.bin.gz is adapted from the AT-HYG 3.2 star catalogue by David Nash
+(https://github.com/astronexus/ATHYG-Database), which joins Tycho-2 with distances from Gaia DR3
+and Hipparcos. Changes: distances matched to this app's stars, nearby stars added, repacked
+(scripts/build_star_distances.py).
+
+Both are licensed under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/
