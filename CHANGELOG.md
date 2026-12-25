@@ -13,10 +13,14 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - AST101 study tools: goals for each lesson, a recap with pictures, a glossary you can click from the steps, practice on missed questions and a ten-question exam review.
 - Sky from Earth shows the Milky Way as measured by the Gaia spacecraft, with many more faint stars.
 - Stand on the Moon (View menu, or J): walk around the Apollo 17 landing site under the real sky, watch the Earth, jump to the landing, sunrise, the lunar night or the next eclipse, when Earth covers the Sun and its ring of sunsets turns the ground red, and set the camera's exposure.
+- Fly through space (View menu, or F): move the camera past the planets and out among the stars, each at its measured distance, up to 1,000 light-years from the Sun. The constellations come apart, nearby stars brighten and the Sun becomes an ordinary star.
+- Fly up to other stars (press G to choose one, or find it by name): each is a disc of its real size (measured, or worked out from its light) and colour, from white dwarfs as small as Earth to red supergiants.
+- Visit planets around other stars: Proxima Centauri's, the seven of TRAPPIST-1 and more than 2,800 others go round on their measured orbits. No one has seen their surfaces, so they are drawn plain.
 
 ### Improved
 - Sky from Earth gets its daylight, twilight and moonlight from a physical model of the air.
 - The 3-D view runs at your display's refresh rate, and visiting a planet for the first time no longer freezes the picture.
+- The 3-D view's panel shows how far the camera is from the planet, moon or Sun it is at, in km, AU or light-years, instead of a zoom factor.
 - Help > Controls scrolls, so the whole list fits on small screens.
 - Smoother shading, without bands, at the edge of night and in haze.
 

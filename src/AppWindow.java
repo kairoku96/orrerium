@@ -502,6 +502,9 @@ final class AppWindow {
         JMenuItem moonItem = new SolarSystemSimulation.KeyHintMenuItem("Stand on the Moon", KeyEvent.VK_J);
         moonItem.addActionListener(_ -> panel.enterMoonView());
         viewMenu.add(moonItem);
+        JMenuItem flyItem = new SolarSystemSimulation.KeyHintMenuItem("Fly through space", KeyEvent.VK_F);
+        flyItem.addActionListener(_ -> panel.enterFlight());
+        viewMenu.add(flyItem);
 
         // Add planet visibility submenu
         viewMenu.addSeparator();
@@ -578,6 +581,7 @@ final class AppWindow {
                         - H: Hide/show all UI (menu, search, sidebar)
                         - K: Sky from Earth (planetarium) on / off
                         - J: Stand on the Moon on / off
+                        - F: Fly through space on / off
                         - F7: Record the view as a key of a shot
                         - F8: Play the recorded shot in the cinema
 
@@ -603,6 +607,16 @@ final class AppWindow {
                         - Esc / K: back to the solar system
                         (In Earth Explorer, V looks up at the sky
                         from the point under the map centre.)
+
+                        Fly through space:
+                        - W S: forward, back   - A D: left, right
+                        - E Q: up, down   - Shift: faster
+                        - Wheel / + -: move nearer / farther
+                        - Drag / arrows: look around
+                        - G: go to a star, or find one by name
+                        - Click a star or planet: turn to it, then G to go
+                        - Home: turn to the Sun
+                        - Esc / F: leave
 
                         Stand on the Moon:
                         - W A S D: walk   - Shift: faster
@@ -658,6 +672,7 @@ final class AppWindow {
                 if (panel.lessonActive()) panel.lessonStudio.exitLesson();
                 if (panel.skyViewActive) panel.exitSkyView();
                 panel.exitMoonView();
+                panel.exitFlight();
                 if (panel.earthExplorerActive) panel.exitEarthExplorer();
                 panel.missionPlayer.start(m);
                 panel.requestFocusInWindow();

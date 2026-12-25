@@ -1059,6 +1059,17 @@ the view's axis is drawn along each pixel's own ray.
 - Stars: **Yale Bright Star Catalogue, 5th revised ed.** (Hoffleit & Warren 1991),
   CDS catalogue V/50 — `assets/sky/bsc5.csv`; **Tycho-2** (Høg et al. 2000, *A&A* 355, L27;
   CDS I/259) — `assets/sky/stars.bin.gz`.
+- Star distances: [AT-HYG 3.2](https://github.com/astronexus/ATHYG-Database) by David Nash, from Gaia DR3
+  and Hipparcos, CC BY-SA 4.0 — `assets/sky/star_distances.bin.gz`, adapted by
+  `scripts/build_star_distances.py` under the same licence (`assets/sky/LICENSE-AT-HYG.txt`).
+- Planets of other stars, and their stars' sizes and temperatures: the
+  [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/) (Planetary Systems Composite
+  Parameters, doi 10.26133/NEA13) — `assets/sky/planets.csv`, by `scripts/build_planet_systems.py`.
+  This research has made use of the NASA Exoplanet Archive, which is operated by the California
+  Institute of Technology, under contract with the National Aeronautics and Space Administration
+  under the Exoplanet Exploration Program.
+- Sizes of well-known stars: the papers named in `assets/sky/star_sizes.csv`. Others are worked out
+  from brightness and colour (Boyajian et al. 2014, *AJ* 147, 47; see `StarSpace.radius`).
 - Milky Way: NASA Scientific Visualization Studio 4851, "Deep Star Maps 2020", from ESA's
   Gaia DR2 (ESA/Gaia/DPAC) — `assets/sky/milkyway_gaia.jpg`, built with the fainter Tycho-2
   stars by `scripts/build_sky_assets.py`.

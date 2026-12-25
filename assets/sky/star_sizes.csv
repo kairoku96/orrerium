@@ -1,0 +1,35 @@
+# Measured radii (Sun = 1) of well-known stars: name,radius,source. Most by interferometry; a fast-spinning star's is the mean of its equator (twice) and pole.
+# Stars with known planets have theirs in planets.csv; the first listed here wins.
+Sirius,1.714,Bond et al. 2017
+Sirius B,0.0081,Bond et al. 2017
+Canopus,71,Cruzalebes et al. 2013
+Rigil Kentaurus,1.223,interferometry (VLTI)
+Toliman,0.864,interferometry (VLTI)
+α2 Cen,0.864,interferometry (VLTI)
+Proxima Centauri,0.162,interferometry (CHARA/VLTI)
+Barnard's Star,0.194,interferometry
+Vega,2.62,Monnier et al. 2012
+Procyon,2.043,Soubiran et al. 2024
+Altair,1.85,Bouchaud et al. 2020
+Rigel,74.1,Baines et al. 2017
+Betelgeuse,764,Joyce et al. 2020
+Antares,680,Ohnaka et al. 2013
+Spica,7.47,Tkachenko et al. 2016
+Achernar,8.29,Domiciano de Souza et al. 2014
+Arcturus,25.4,Ramirez & Allende Prieto 2011
+Pollux,8.97,Baines et al. 2025
+Capella,11.98,Torres et al. 2015
+Deneb,117,Baines et al. 2025
+Regulus,3.85,Che et al. 2011
+Fomalhaut,1.842,Mamajek 2012
+Gacrux,73,Nielsen et al. 2023
+Polaris,46.27,Evans et al. 2024
+Mira,332,interferometry (VLTI)
+61 Cyg,0.667,Soubiran et al. 2024
+Alphard,57.6,Baines et al. 2025
+Alnilam,29.3,Oplistilova et al. 2025
+Castor,2.089,Torres et al. 2022
+Acrux,6.8,Waisberg et al. 2026
+Hadar,9.16,Davis et al. 2005
+Bellatrix,6.2,Waisberg & Katz 2026
+Dubhe,27.33,Baines et al. 2025

@@ -38,12 +38,15 @@ final class SolarDisc {
 
     /** Limb darkening table: N + 1 samples of μ from 0 to 1, linear RGB, disc mean luminance 1. */
     static final int N = 16;
-    static final float[] LIMB = new float[3 * (N + 1)];
-    static {
+    static final float[] LIMB = limbTable(T_EFF);
+
+    /** The table for a star of effective temperature {@code teff}. */
+    static float[] limbTable(double teff) {
+        float[] table = new float[3 * (N + 1)];
         double[] raw = new double[3 * (N + 1)], rgb = new double[3];
         for (int i = 0; i <= N; i++) {
             double mu = i / (double) N;
-            double t = T_EFF * Math.pow(0.75 * (mu + 2.0 / 3), 0.25);
+            double t = teff * Math.pow(0.75 * (mu + 2.0 / 3), 0.25);
             double lum = SkyLight.blackbody(t, rgb);
             for (int c = 0; c < 3; c++) raw[3 * i + c] = rgb[c] * lum;
         }
@@ -55,17 +58,21 @@ final class SolarDisc {
             double y1 = 0.2126 * raw[3 * i + 3] + 0.7152 * raw[3 * i + 4] + 0.0722 * raw[3 * i + 5];
             m += (y0 * m0 + y1 * m1) / N;                               // 2 · ½ · (f0 + f1) · Δμ
         }
-        for (int i = 0; i < 3 * (N + 1); i++) LIMB[i] = (float) (raw[i] / m);
+        for (int i = 0; i < 3 * (N + 1); i++) table[i] = (float) (raw[i] / m);
+        return table;
     }
 
     private SolarDisc() {}
 
     /** Radiance (linear RGB, disc mean luminance 1) leaving the photosphere at μ = cos θ. */
-    static void limb(double mu, double[] out) {
+    static void limb(double mu, double[] out) { limb(LIMB, mu, out); }
+
+    /** {@link #limb} by the {@code table} of another star. */
+    static void limb(float[] table, double mu, double[] out) {
         double x = Math.max(0, Math.min(1, mu)) * N;
         int i = Math.min(N - 1, (int) x);
         double f = x - i;
-        for (int c = 0; c < 3; c++) out[c] = LIMB[3 * i + c] * (1 - f) + LIMB[3 * i + 3 + c] * f;
+        for (int c = 0; c < 3; c++) out[c] = table[3 * i + c] * (1 - f) + table[3 * i + 3 + c] * f;
     }
 
     /**

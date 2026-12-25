@@ -206,7 +206,7 @@ public class SolarSystemSimulation extends JPanel
      */
     void onLessonActiveChanged(boolean active) {
         if (active && missionPlayer.isActive()) missionPlayer.stop();
-        if (active) exitMoonView();
+        if (active) { exitMoonView(); exitFlight(); }
         if (active) {
             lessonSaved = new Object[]{
                 planetVisible.clone(), showPlanetOrbits, showLabels, showComets, showAsteroids,
@@ -1122,6 +1122,7 @@ public class SolarSystemSimulation extends JPanel
     /** Switch the canvas to the view from the Moon. The clock keeps its date and runs at true speed. */
     void enterMoonView() {
         if (moonViewActive) return;
+        exitFlight();
         if (cinema != null) leaveCinema();
         if (lessonActive()) lessonStudio.exitLesson();
         if (missionPlayer.isActive()) missionPlayer.stop();
@@ -1151,6 +1152,592 @@ public class SolarSystemSimulation extends JPanel
         repaint();
     }
 
+    // -------- Flying: the camera moved through space (see StarFlight) --------
+
+    /** The flight's camera; kept between flights. */
+    StarFlight flight;
+    boolean flying = false;
+    /** The 3-D view's own framing, to go back to. */
+    private double[] beforeFlight;
+    private boolean beforeFlightAuto;
+
+    /** Fly from where the camera is, looking the way it looks. */
+    void enterFlight() {
+        if (flying) return;
+        if (cinema != null) leaveCinema();
+        if (lessonActive()) lessonStudio.exitLesson();
+        if (missionPlayer.isActive()) missionPlayer.stop();
+        if (earthExplorerActive) exitEarthExplorer();
+        if (skyViewActive) exitSkyView();
+        exitMoonView();
+        if (flight == null) flight = new StarFlight(flightHost);
+        zoomGoal = yawGoal = pitchGoal = Double.NaN;
+        spinYawV = spinPitchV = 0;
+        beforeFlight = new double[]{camX, camY, camZ, currentZoom, targetZoom, viewYawRad, viewPitchRad};
+        beforeFlightAuto = autoZoomEnabled;
+        double d = computeCameraDistance();
+        double[] eye = {camX + viewSinY * viewSinP * d - sunBarycenterX, camY + viewCosY * viewSinP * d - sunBarycenterY, camZ + viewCosP * d};
+        draggingView = false;
+        flying = true;
+        flight.open(eye);
+        placeFlight();
+        requestFocusInWindow();
+        repaint();
+    }
+
+    void exitFlight() {
+        if (!flying) return;
+        flying = false;
+        alien = null;
+        alienLeft = new int[0];
+        flight.close();
+        double[] b = beforeFlight;
+        zoomGoal = yawGoal = pitchGoal = Double.NaN;
+        camX = b[0]; camY = b[1]; camZ = b[2];
+        currentZoom = b[3]; targetZoom = b[4];
+        setViewYaw(b[5]); setViewPitch(b[6]);
+        autoZoomEnabled = beforeFlightAuto;
+        repaint();
+    }
+
+    // The star the camera is near, as a sun: it takes the Sun's part in the picture (disc, glare,
+    // exposure), and the Sun is one of the stars.
+    private StarSpace.Sun alien;
+    /** Its place (m from the Sun, world axes) this frame; the stars left out of the sky for it. */
+    private double[] alienAt;
+    private int[] alienLeft = {};
+    /** From it to the next star (m). */
+    private double alienNext;
+
+    /** The star near {@code flight}'s camera, or null. */
+    private StarSpace.Sun alien() {
+        StarSpace.Places p = flying && flight.star >= 0 && flight.starAway < StarFlight.SYSTEM ? flightStars() : null;
+        if (p == null) { alien = null; alienLeft = new int[0]; return null; }
+        if (alien != null && alien.star() == flight.star) return alien;
+        alien = StarSpace.get().sun(StarCatalog.get(), SkyLight.get(), flight.star);
+        double[] at = {p.x[flight.star], p.y[flight.star], p.z[flight.star]};
+        java.util.List<Integer> same = new ArrayList<>(java.util.List.of(flight.star));
+        double next = Double.MAX_VALUE;
+        for (int i = 0; i < p.n; i++) {
+            if (i == flight.star) continue;
+            double d = p.away(i, at);
+            if (d * StarSpace.AU < 0.05) same.add(i);            // (a double the catalogues give one place)
+            else next = Math.min(next, d);
+        }
+        alienNext = next * StarFlight.PC;
+        alienLeft = same.stream().mapToInt(i -> i).toArray();
+        return alien;
+    }
+
+    /** Star {@code i}'s place (m from the Sun, world axes). */
+    private double[] starPlace(int i) {
+        StarSpace.Places p = flightStars();
+        double[] w = eqToWorld(new double[]{p.x[i], p.y[i], p.z[i]});
+        for (int c = 0; c < 3; c++) w[c] *= StarFlight.PC;
+        return w;
+    }
+
+    private static StarPlanets planetsOf(int star) { return StarSpace.get() == null ? null : StarSpace.get().planets.get(star); }
+
+    /** {@code v} (AU, as {@link StarPlanets.Planet#at} gives it) of star {@code i}'s system, from the star (m, world axes). */
+    private double[] inSystem(int i, double[] v) {
+        StarSpace.Places p = flightStars();
+        double[] u = {p.x[i], p.y[i], p.z[i]};
+        double n = StarFlight.length(u);
+        for (int c = 0; c < 3; c++) u[c] /= n;
+        double[] w = eqToWorld(StarPlanets.equatorial(u, v));
+        for (int c = 0; c < 3; c++) w[c] *= StarFlight.AU;
+        return w;
+    }
+
+    private double[] starPlanetPlace(int star, int k) {
+        double[] s = starPlace(star), r = inSystem(star, planetsOf(star).planets.get(k).at(simTimeSec));
+        return new double[]{s[0] + r[0], s[1] + r[1], s[2] + r[2]};
+    }
+
+    private static final double EARTH_RADIUS_M = 6.371e6;
+
+    /** The light (relative to sunlight at 1 AU) that planet {@code k} of the star here gets. */
+    private double starlightAt(double a) { return Math.pow(10, -0.4 * (alien.mv() - StarSpace.SUN_MV)) / (a * a); }
+
+    /** A plain sphere that reflects 30% of the light at every colour, in the star's light: {its map's key, a gain for {@link #nextGain}}. */
+    private Object[] plainPlanet() {
+        double[] c = alien.rgb();
+        double most = Math.max(c[0], Math.max(c[1], c[2]));
+        int rgb = 0xFF;
+        for (int k = 0; k < 3; k++) {
+            double v = Math.max(0, 0.3 * c[k] / most);
+            rgb = rgb << 8 | (int) Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055));
+        }
+        return new Object[]{ensureFlatTexture(rgb), most};
+    }
+
+    /** The planets of the star here, those beyond it or those on this side of it, far ones first. */
+    private void drawStarPlanets(Graphics2D g2, boolean beyond) {
+        StarPlanets s = planetsOf(alien.star());
+        if (s == null || flight.starAway > 400 * StarFlight.AU) return;
+        double starDepth = viewDepth(alienAt[0] + sunBarycenterX, alienAt[1] + sunBarycenterY, alienAt[2]);
+        java.util.List<double[]> all = new ArrayList<>();
+        for (int k = 0; k < s.planets.size(); k++) {
+            double[] r = inSystem(alien.star(), s.planets.get(k).at(simTimeSec));
+            double x = alienAt[0] + r[0] + sunBarycenterX, y = alienAt[1] + r[1] + sunBarycenterY, z = alienAt[2] + r[2], depth = viewDepth(x, y, z);
+            if (depth < starDepth == beyond && inFront(x, y, z)) all.add(new double[]{depth, x, y, z, k, r[0], r[1], r[2]});
+        }
+        all.sort((a, b) -> Double.compare(a[0], b[0]));
+        Object[] plain = plainPlanet();
+        boolean glare = sunGlare;
+        if (beyond) sunGlare = false;                            // (what is beyond the star hides none of its light)
+        for (double[] q : all) {
+            StarPlanets.Planet b = s.planets.get((int) q[4]);
+            double px = projX(q[1], q[2], q[3]), py = projY(q[1], q[2], q[3]), pr = discRadiusPx(b.radius() * EARTH_RADIUS_M, q[1], q[2], q[3]);
+            double a = StarFlight.length(new double[]{q[5], q[6], q[7]}), px1 = Math.hypot(px - sunGX, py - sunGY);
+            boolean sphere = false;
+            if (pr > 2) {
+                double[] L = worldToView(-q[5], -q[6], -q[7]);
+                nextIrr = starlightAt(a / StarFlight.AU); nextGain = (Double) plain[1];
+                sphere = drawTexturedSphere(g2, (String) plain[0], px, py, pr, obliquityPole(0), 0, !shadingEnabled, L[0] / a, L[1] / a, L[2] / a);
+            }
+            if (!sphere) {
+                g2.setColor(new Color(205, 212, 225));
+                double r = Math.max(pr, 1.7);
+                g2.fill(new Ellipse2D.Double(px - r, py - r, 2 * r, 2 * r));
+            }
+            boolean picked = flight.picked == pickPlanet((int) q[4]);
+            if (showLabels && (picked || b.a() * StarFlight.AU * focalPx() > 24 * flight.starAway) && !(beyond && px1 < sunGR))
+                pendingLabels.add(new LabelReq(b.name(), px, py, pr, picked ? new Color(150, 220, 255) : new Color(225, 232, 245), 12f, false, picked ? 120 : 80, q[0]));
+        }
+        sunGlare = glare;
+    }
+
+    /** The orbits of the planets of the star here, each traced from the planet both ways, finest beside it. */
+    private void drawStarOrbits(Graphics2D g2) {
+        StarPlanets s = planetsOf(alien.star());
+        if (s == null || !showPlanetOrbits || flight.starAway > 400 * StarFlight.AU) return;
+        double[] north = inSystem(alien.star(), new double[]{1, 0, 0}), east = inSystem(alien.star(), new double[]{0, 1, 0}), here = inSystem(alien.star(), new double[]{0, 0, 1});
+        g2.setStroke(new BasicStroke(1f));
+        g2.setColor(new Color(120, 150, 200, 110));
+        final int N = 360;
+        for (StarPlanets.Planet b : s.planets) {
+            if (b.a() * StarFlight.AU * focalPx() < 14 * flight.starAway) continue;
+            double m = 2 * Math.PI * ((simTimeSec - b.start()) / b.period() - Math.floor((simTimeSec - b.start()) / b.period())), e0 = StarPlanets.anomaly(m, b.e());
+            Path2D.Double path = new Path2D.Double();
+            boolean pen = false;
+            for (int j = -N; j <= N; j++) {
+                double t = (double) j / N;
+                double[] v = b.on(e0 + Math.PI * (0.15 * t + 0.85 * t * t * t));
+                double x = alienAt[0] + v[0] * north[0] + v[1] * east[0] + v[2] * here[0] + sunBarycenterX;
+                double y = alienAt[1] + v[0] * north[1] + v[1] * east[1] + v[2] * here[1] + sunBarycenterY;
+                double z = alienAt[2] + v[0] * north[2] + v[1] * east[2] + v[2] * here[2];
+                if (!inFront(x, y, z)) { pen = false; continue; }
+                double sx = projX(x, y, z), sy = projY(x, y, z);
+                if (Math.abs(sx) > 1e5 || Math.abs(sy) > 1e5) { pen = false; continue; }
+                if (pen) path.lineTo(sx, sy); else path.moveTo(sx, sy);
+                pen = true;
+            }
+            g2.draw(path);
+        }
+    }
+
+    /** {@link StarFlight#picked} for planet {@code k} of the star here. */
+    private static int pickPlanet(int k) { return -10 - k; }
+
+    /** From the camera to what is picked (m, world axes), or null. */
+    private double[] toPicked() {
+        int i = flight.picked;
+        if (i == StarFlight.SUN) return new double[]{-flight.eye[0], -flight.eye[1], -flight.eye[2]};
+        if (flightStars() == null) return null;
+        if (i >= 0) return toStar(flightStars(), i);
+        if (i > -10 || alien == null || planetsOf(alien.star()) == null || -10 - i >= planetsOf(alien.star()).planets.size()) return null;
+        double[] p = starPlanetPlace(alien.star(), -10 - i);
+        for (int c = 0; c < 3; c++) p[c] -= flight.eye[c];
+        return p;
+    }
+
+    private String pickedName() {
+        int i = flight.picked;
+        return toPicked() == null ? null : i == StarFlight.SUN ? "the Sun" : i >= 0 ? flightHost.starName(i) : planetsOf(alien.star()).planets.get(-10 - i).name();
+    }
+
+    /** Fly to what is picked. */
+    void goToPicked() {
+        int i = flight.picked;
+        if (toPicked() == null) return;
+        String name = pickedName();
+        if (i == StarFlight.SUN) flight.go(name, () -> new double[3], 6 * StarFlight.AU, eclToWorld(0, 0, 1));
+        else if (i >= 0) goToStar(i);
+        else {
+            int s = alien.star(), k = -10 - i;
+            flight.go(name, () -> starPlanetPlace(s, k), 6 * planetsOf(s).planets.get(k).radius() * EARTH_RADIUS_M, null);
+        }
+        repaint();
+    }
+
+    /** Fly to star {@code i}: to where its planets' orbits fill the view, or else its disc a good part of it. */
+    void goToStar(int i) {
+        if (StarSpace.get().distance(i) * StarFlight.PC > 0.999 * StarFlight.FAR) { flashNotice(flightHost.starName(i) + " is more than 1,000 light-years away: too far"); return; }
+        flight.picked = i;
+        StarPlanets s = planetsOf(i);
+        double away = 12 * flightHost.starRadius(i);
+        double[] normal = null;
+        if (s != null) {
+            double most = 0;
+            for (StarPlanets.Planet b : s.planets) most = Math.max(most, b.a() * (1 + b.e()));
+            away = Math.min(300 * StarFlight.AU, Math.max(away, 3.6 * most * StarFlight.AU));
+            double t = s.planets.get(0).tilt();
+            normal = inSystem(i, new double[]{0, -Math.sin(t), Math.cos(t)});
+            double n = StarFlight.length(normal);
+            for (int c = 0; c < 3; c++) normal[c] /= n;
+        }
+        flight.go(flightHost.starName(i), () -> starPlace(i), away, normal);
+        repaint();
+    }
+
+    /** Stars to go to, by the names they have in the catalogues, and what is there. */
+    private static final String[][] TRIPS = {
+            {"Proxima Centauri", "the nearest star, a red dwarf with planets"}, {"Rigil Kentaurus", "Alpha Centauri, a double much like the Sun"},
+            {"Sirius", "the brightest star in our sky"}, {"Van Maanen's Star", "a white dwarf, about the size of Earth"},
+            {"TRAPPIST-1", "seven planets about the size of Earth"}, {"Vega", "hot and blue-white"}, {"Arcturus", "an orange giant"},
+            {"Aldebaran", "a red giant with a planet"}, {"Betelgeuse", "a red supergiant that would swallow Mars"}, {"Antares", "a red supergiant"}};
+
+    /** The menu of places to go to. */
+    void openTrips() {
+        StarSpace.Places p = flightStars();
+        if (p == null) return;
+        JPopupMenu menu = new JPopupMenu();
+        String picked = pickedName();
+        if (picked != null) menu.add(tripItem("Go to " + picked + ", picked", this::goToPicked));
+        if (picked != null) menu.addSeparator();
+        menu.add(tripItem("The Sun: home", () -> { flight.picked = StarFlight.SUN; goToPicked(); }));
+        for (String[] t : TRIPS) {
+            int i = findStars(t[0], 1).stream().findFirst().orElse(-1);
+            if (i >= 0) menu.add(tripItem(t[0] + ": " + t[1], () -> goToStar(i)));
+        }
+        menu.addSeparator();
+        menu.add(tripItem("Find a star…", () -> {
+            String s = JOptionPane.showInputDialog(this, "The name of a star, or of one with planets (55 Cnc, HD 189733…):", "Find a star", JOptionPane.PLAIN_MESSAGE);
+            requestFocusInWindow();
+            if (s == null || s.isBlank() || !flying) return;
+            java.util.List<Integer> found = findStars(s.strip(), 12);
+            if (found.isEmpty()) flashNotice("No star called " + s.strip() + " within 1,000 light-years");
+            else if (found.size() == 1) goToStar(found.get(0));
+            else {
+                JPopupMenu which = new JPopupMenu();
+                for (int i : found) which.add(tripItem(starLine(i), () -> goToStar(i)));
+                which.show(this, 30, 60);
+            }
+        }));
+        menu.show(this, 30, 60);
+    }
+
+    private JMenuItem tripItem(String text, Runnable go) {
+        JMenuItem m = new JMenuItem(text);
+        m.addActionListener(_ -> { requestFocusInWindow(); if (flying) go.run(); });
+        return m;
+    }
+
+    private String starLine(int i) {
+        StarPlanets s = planetsOf(i);
+        int n = s == null ? 0 : s.planets.size();
+        return flightHost.starName(i) + ", " + StarFlight.distance(StarSpace.get().distance(i) * StarFlight.PC) + (n == 0 ? "" : n == 1 ? ", 1 planet" : ", " + n + " planets");
+    }
+
+    /** Stars within reach whose name, or the name their planets go by, is {@code s}, or else begins with it, or else has it in it; nearest first. */
+    java.util.List<Integer> findStars(String s, int most) {
+        StarCatalog cat = StarCatalog.get();
+        StarSpace space = StarSpace.get();
+        String want = s.toLowerCase(Locale.ROOT);
+        if (want.startsWith("alpha cen")) want = "rigil kentaurus";
+        final String goal = want;
+        java.util.List<double[]> all = new ArrayList<>();
+        StarSpace.Places p = flightStars();
+        for (int i = 0; i < p.n; i++) {
+            StarPlanets q = space.planets.get(i);
+            if (i >= p.brights && i < p.brights + p.faints && q == null) continue;
+            double d = space.distance(i) * StarFlight.PC;
+            if (!(d > 0) || d > 0.999 * StarFlight.FAR) continue;
+            int rank = 3;
+            for (String n : new String[]{space.name(cat, i), q == null ? "" : q.name, i < cat.n ? cat.designation[i] : ""}) {
+                String l = n.toLowerCase(Locale.ROOT);
+                rank = Math.min(rank, l.equals(goal) ? 0 : l.startsWith(goal) ? 1 : l.contains(goal) ? 2 : 3);
+            }
+            if (rank < 3) all.add(new double[]{rank, d, i < cat.n ? cat.vmag[i] : 9, i});
+        }
+        if (all.stream().anyMatch(a -> a[0] == 0)) all.removeIf(a -> a[0] > 0);
+        all.sort((a, b) -> a[0] != b[0] ? Double.compare(a[0], b[0]) : a[1] != b[1] ? Double.compare(a[1], b[1]) : Double.compare(a[2], b[2]));
+        return all.stream().limit(most).map(a -> (int) a[3]).toList();
+    }
+
+    /** Set the 3-D view's camera to the flight's: it turns about a point as far ahead as the nearest thing is. */
+    private void placeFlight() {
+        double look = Math.max(1000, Math.min(flight.height, flight.starAway));
+        camX = flight.eye[0] + sunBarycenterX - viewSinY * viewSinP * look;
+        camY = flight.eye[1] + sunBarycenterY - viewCosY * viewSinP * look;
+        camZ = flight.eye[2] - viewCosP * look;
+        currentZoom = targetZoom = zoomForEyeDistance(look);
+    }
+
+    /** The flight's place among the stars: parsecs from the Sun, equatorial axes. */
+    private double[] flightAt(double[] eye) { return Astro.eclToEq(-eye[1] / StarFlight.PC, eye[0] / StarFlight.PC, eye[2] / StarFlight.PC); }
+    /** An equatorial vector on world axes. */
+    private static double[] eqToWorld(double[] q) { double[] e = Astro.eqToEcl(q[0], q[1], q[2]); return eclToWorld(e[0], e[1], e[2]); }
+
+    private double starYears() { return simTimeSec / (365.25 * DAY); }
+
+    private final StarFlight.Host flightHost = new StarFlight.Host() {
+        public double simTimeSec() { return simTimeSec; }
+        public double timeScale() { return simulationPaused ? 0 : timeScale; }
+        public Component component() { return SolarSystemSimulation.this; }
+        public int[] nearestBody(double[] eye, double[] height) {
+            int[] best = {-1, -1};
+            double away = StarFlight.length(eye), least = away - 1.15 * SUN_RADIUS_M;
+            if (away < 1e15) for (int i = 0; i < NAMES.length; i++) {
+                double dx = eye[0] - planetX[i], dy = eye[1] - planetY[i], dz = eye[2] - planetZ[i];
+                double d = Math.sqrt(dx * dx + dy * dy + dz * dz) - MIN_EYE_RADII * RADIUS_M[i];
+                if (d < least) { least = d; best = new int[]{i, -1}; }
+                if (d > 1e11) continue;                          // its moons are all nearer to it than to here
+                for (int m = 0; m < MOON_NAMES[i].length; m++) {
+                    double[] r = moonRelPos(i, m);
+                    d = Math.sqrt((dx - r[0]) * (dx - r[0]) + (dy - r[1]) * (dy - r[1]) + (dz - r[2]) * (dz - r[2])) - MIN_EYE_RADII * MOON_RADIUS_M[i][m];
+                    if (d < least) { least = d; best = new int[]{i, m}; }
+                }
+            }
+            StarSpace.Sun s = alien();
+            if (s != null) {
+                double[] at = starPlace(s.star());
+                double dx = eye[0] - at[0], dy = eye[1] - at[1], dz = eye[2] - at[2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) - StarFlight.STAR_NEAREST * starRadius(s.star());
+                if (d < least) { least = d; best = new int[]{StarFlight.OTHER, -1}; }
+                StarPlanets q = planetsOf(s.star());
+                if (q != null) for (int k = 0; k < q.planets.size(); k++) {
+                    double[] r = inSystem(s.star(), q.planets.get(k).at(simTimeSec));
+                    d = Math.sqrt((dx - r[0]) * (dx - r[0]) + (dy - r[1]) * (dy - r[1]) + (dz - r[2]) * (dz - r[2])) - MIN_EYE_RADII * q.planets.get(k).radius() * EARTH_RADIUS_M;
+                    if (d < least) { least = d; best = new int[]{StarFlight.OTHER, k}; }
+                }
+            }
+            height[0] = Math.max(1, least);
+            return best;
+        }
+        public double[] bodyPlace(int[] b) {
+            if (b[0] == StarFlight.OTHER) return b[1] < 0 ? starPlace(flight.star) : starPlanetPlace(flight.star, b[1]);
+            if (b[0] < 0) return new double[3];
+            double[] r = b[1] < 0 ? new double[3] : moonRelPos(b[0], b[1]);
+            return new double[]{planetX[b[0]] + r[0], planetY[b[0]] + r[1], planetZ[b[0]] + r[2]};
+        }
+        public double bodyRadius(int[] b) { return b[0] == StarFlight.OTHER ? b[1] < 0 ? starRadius(flight.star) : planetsOf(flight.star).planets.get(b[1]).radius() * EARTH_RADIUS_M : b[0] < 0 ? SUN_RADIUS_M : b[1] < 0 ? RADIUS_M[b[0]] : MOON_RADIUS_M[b[0]][b[1]]; }
+        public String bodyName(int[] b) { return b[0] == StarFlight.OTHER ? b[1] < 0 ? starName(flight.star) : planetsOf(flight.star).planets.get(b[1]).name() : b[0] < 0 ? "the Sun" : b[1] < 0 ? NAMES[b[0]] : MOON_NAMES[b[0]][b[1]].equals("Moon") ? "the Moon" : MOON_NAMES[b[0]][b[1]]; }
+        public double nearestStar(double[] eye, int[] which) {
+            StarSpace.Places p = flightStars();
+            if (p == null) return Double.MAX_VALUE;
+            double[] at = flightAt(eye);
+            which[0] = p.nearest(at);
+            return p.away(which[0], at) * StarFlight.PC;
+        }
+        public String starName(int i) {
+            String s = i < 0 || flightStars() == null ? "" : StarSpace.get().name(StarCatalog.get(), i);
+            return s.isEmpty() ? "one without a name" : s;
+        }
+        public double starRadius(int i) { return StarSpace.get().sun(StarCatalog.get(), SkyLight.get(), i).radius() * SUN_RADIUS_M; }
+        public java.util.List<String> about(int[] b) {
+            java.util.List<String> r = new ArrayList<>();
+            StarPlanets q = planetsOf(flight.star);
+            if (b[1] < 0) {
+                StarSpace.Sun s = StarSpace.get().sun(StarCatalog.get(), SkyLight.get(), flight.star);
+                double k = s.radius();
+                String size = k < 0.05 ? String.format(Locale.ROOT, "%.1f times as wide as Earth", k * SUN_RADIUS_M / EARTH_RADIUS_M)
+                        : String.format(Locale.ROOT, k < 10 ? "%.2f times as wide as the Sun" : "%.0f times as wide as the Sun", k);
+                r.add((s.measured() ? "" : "About ") + size + (s.measured() ? " (measured)" : k < 0.05 ? " (as white dwarfs are)" : " (worked out from its light and colour)"));
+                r.add("Surface " + (s.bv() < 0 && s.kelvin() > 10_000 ? "over 10,000 K" : String.format(Locale.ROOT, "about %,d K", Math.round(s.kelvin() / 100) * 100)) + " (the Sun: 5,800 K)");
+                if (q != null) {
+                    r.add(q.planets.size() == 1 ? "1 planet known" : q.planets.size() + " planets known");
+                    if (!q.tiltKnown) r.add("How its planets' orbits are tilted is not known");
+                }
+                return r;
+            }
+            StarPlanets.Planet p = q.planets.get(b[1]);
+            r.add(String.format(Locale.ROOT, p.sized() ? "%.2f times as wide as Earth (measured)" : "Perhaps %.1f times as wide as Earth (guessed from its mass)", p.radius()));
+            double days = p.period() / DAY;
+            r.add("Its year: " + String.format(Locale.ROOT, days < 1000 ? "%.1f days" : "%.1f years", days < 1000 ? days : days / 365.25) + (p.timed() ? "" : "; where it is now is not known"));
+            r.add("Found in " + p.year() + ". No one has seen its surface: it is drawn plain");
+            return r;
+        }
+        public double[][] axes() {
+            return new double[][]{{-viewCosY, viewSinY, 0}, {viewSinY * viewCosP, viewCosY * viewCosP, -viewSinP}, {-viewSinY * viewSinP, -viewCosY * viewSinP, -viewCosP}};
+        }
+        public void turn(double yaw, double pitch) {
+            yawGoal = pitchGoal = Double.NaN;
+            setViewYaw(viewYawRad + yaw / Math.max(0.2, viewSinP));
+            setViewPitch(viewPitchRad + pitch);
+        }
+        public void face(double[] d) {
+            double n = StarFlight.length(d);
+            if (!(n > 0)) return;
+            spinYawV = spinPitchV = 0;
+            pitchGoal = Math.acos(Math.max(-1, Math.min(1, -d[2] / n)));
+            yawGoal = viewYawRad + Math.IEEEremainder(Math.atan2(-d[0], -d[1]) - viewYawRad, 2 * Math.PI);
+        }
+        public void look(double[] d) {
+            double n = StarFlight.length(d);
+            if (!(n > 0)) return;
+            spinYawV = spinPitchV = 0;
+            yawGoal = pitchGoal = Double.NaN;
+            setViewPitch(Math.acos(Math.max(-1, Math.min(1, -d[2] / n))));
+            setViewYaw(Math.atan2(-d[0], -d[1]));
+        }
+    };
+
+    /** The stars' places, or null where the files are missing. */
+    private StarSpace.Places flightStars() {
+        StarCatalog cat = StarCatalog.get();
+        SkyLight sky = SkyLight.get();
+        StarSpace space = StarSpace.get();
+        return cat == null || sky == null || space == null ? null : sky.places(cat, starYears(), space);
+    }
+
+    /** The place the background sky was last drawn from: it is kept until the nearest star has moved a tenth of a pixel. */
+    private double[] flightSkyAt;
+    private double[] flightSky(double f) {
+        double[] at = flightAt(flight.eye);
+        if (flightSkyAt != null) {
+            double moved = Math.sqrt(Math.pow(at[0] - flightSkyAt[0], 2) + Math.pow(at[1] - flightSkyAt[1], 2) + Math.pow(at[2] - flightSkyAt[2], 2));
+            double near = alien == null ? flight.starAway : Math.max(0, alienNext - flight.starAway);   // (a sun is not in the sky)
+            if (moved < 0.1 / f * near / StarFlight.PC) return flightSkyAt;
+        }
+        return flightSkyAt = at;
+    }
+
+    /** How much more the bodies' exposure makes of a star's light than the sky's does (see {@link StarSpace#hold}). */
+    private double bodyOverSky(double f) {
+        return viewExposure() / (Math.pow(2, SkyLight.EYE_EV) * eyeAdapt()) * SkyLight.EYE_CELL_DEG2 * f * f / Math.pow(180 / Math.PI, 2);
+    }
+
+    /** True in flight where something {@code a} metres from the Sun would lie within the Sun's glare, seen from here. */
+    private boolean lostInSun(double a) {
+        if (!flying) return false;
+        double d = StarFlight.length(flight.eye);
+        return d > 2 * a && a / d * focalPx() < 14;
+    }
+
+    /** False in flight for a moon too close to its planet, seen from here, to have a name and an orbit of its own. */
+    private boolean moonApart(int i, int m) {
+        if (!flying) return true;
+        double dx = flight.eye[0] - planetX[i], dy = flight.eye[1] - planetY[i], dz = flight.eye[2] - planetZ[i];
+        return MOON_A_M[i][m] * focalPx() > 24 * Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /** Names of the brightest stars and of the nearest, and the flight's panel. */
+    private void paintFlight(Graphics2D g2) {
+        int w = getWidth(), h = getHeight();
+        StarSpace.Places p = showRealStars ? flightStars() : null;
+        double f = skyFocalPx(), away = StarFlight.length(flight.eye);
+        Font font = g2.getFont();
+        g2.setFont(font.deriveFont(Font.PLAIN, 12f));
+        if (showLabels && uiPanelsVisible) {
+            java.util.List<Rectangle> taken = new ArrayList<>(java.util.List.of(new Rectangle(0, 0, 330, 150)));
+            if (away > 2000 * StarFlight.AU) starLabel(g2, taken, "Sun", new double[]{-flight.eye[0], -flight.eye[1], -flight.eye[2]}, f, new Color(255, 214, 120));
+            if (p != null) {
+                if (flight.picked >= 0 && (alien == null || flight.picked != alien.star())) starLabel(g2, taken, flightHost.starName(flight.picked), toStar(p, flight.picked), f, new Color(150, 220, 255));
+                if (eyeAdapt() > 0.05) for (int i : flightNames(p)) if (i != flight.picked && Arrays.stream(alienLeft).noneMatch(k -> k == i)) starLabel(g2, taken, flightHost.starName(i), toStar(p, i), f, new Color(185, 200, 230));
+            }
+        }
+        g2.setFont(font);
+        if (!uiPanelsVisible) return;
+        double[] to = flight.body[0] == StarFlight.OTHER && flight.picked == pickPlanet(flight.body[1]) ? null : toPicked();
+        flight.paintText(g2, w, h, flight.rows(pickedName(), to == null ? Double.NaN : StarFlight.length(to)));
+    }
+
+    /** From the camera to star {@code i} (m, world axes). */
+    private double[] toStar(StarSpace.Places p, int i) {
+        double[] at = flightAt(flight.eye), w = eqToWorld(new double[]{p.x[i] - at[0], p.y[i] - at[1], p.z[i] - at[2]});
+        for (int c = 0; c < 3; c++) w[c] *= StarFlight.PC;
+        return w;
+    }
+
+    private int[] flightNamed = {};
+    private double[] flightNamedAt;
+
+    /** The stars to name: the twenty brightest from here that have names, brightest first (looked up again after a while of flight). */
+    private int[] flightNames(StarSpace.Places p) {
+        double[] at = flightAt(flight.eye);
+        if (flightNamedAt != null && Math.hypot(Math.hypot(at[0] - flightNamedAt[0], at[1] - flightNamedAt[1]), at[2] - flightNamedAt[2])
+                < 0.02 * flight.starAway / StarFlight.PC) return flightNamed;
+        StarCatalog cat = StarCatalog.get();
+        SkyLight sky = SkyLight.get();
+        StarSpace space = StarSpace.get();
+        java.util.List<double[]> all = new ArrayList<>();
+        for (int i = 0; i < p.n; i++) {
+            if (i >= p.brights && i < p.brights + p.faints && !space.planets.containsKey(i) || i < p.brights && cat.properName[i].isEmpty() || space.name(cat, i).isEmpty()) continue;
+            double d = p.away(i, at), home = space.distance(i);
+            if (!(home > 0)) continue;
+            double m = StarSpace.magnitude(space.magnitude(cat, sky, i), home, d);
+            if (m < 2.2) all.add(new double[]{m, i});
+        }
+        all.sort((a, b) -> Double.compare(a[0], b[0]));
+        flightNamedAt = at;
+        return flightNamed = all.stream().limit(40).mapToInt(a -> (int) a[1]).toArray();
+    }
+
+    private void starLabel(Graphics2D g2, java.util.List<Rectangle> taken, String s, double[] d, double f, Color c) {
+        double n = StarFlight.length(d);
+        if (hiddenByBody(d)) return;
+        double[] q = skyToScreen(d[0] / n, d[1] / n, d[2] / n, f, getWidth() / 2.0, getHeight() / 2.0);
+        if (q == null || q[0] < 0 || q[1] < 0 || q[0] > getWidth() || q[1] > getHeight()) return;
+        FontMetrics fm = g2.getFontMetrics();
+        Rectangle r = new Rectangle((int) q[0] + 9, (int) q[1] - 7 - fm.getAscent(), fm.stringWidth(s) + 4, fm.getHeight());
+        for (Rectangle t : taken) if (t.intersects(r)) return;
+        taken.add(r);
+        g2.setColor(c);
+        g2.drawString(s, r.x, r.y + fm.getAscent());
+    }
+
+    /** True if the nearest planet or moon, that moon's planet, or the star here hides what lies {@code d} from the camera (m, world axes). */
+    private boolean hiddenByBody(double[] d) {
+        int[] b = flight.body;
+        for (int k = 0; k < (alien != null ? 3 : b[1] >= 0 ? 2 : 1); k++) {
+            int[] c = k == 0 ? b : k == 2 ? new int[]{StarFlight.OTHER, -1} : new int[]{b[0], -1};
+            double[] p = flightHost.bodyPlace(c);
+            double x = p[0] - flight.eye[0], y = p[1] - flight.eye[1], z = p[2] - flight.eye[2], n = StarFlight.length(d);
+            double along = (x * d[0] + y * d[1] + z * d[2]) / n, r = flightHost.bodyRadius(c);
+            if (along > 0 && along < n * (1 - 1e-9) && Math.abs(along - n) > r && x * x + y * y + z * z - along * along < r * r) return true;
+        }
+        return false;
+    }
+
+    /** Pick the star at a click and turn to it: the brightest from here within a dozen pixels. */
+    private void pickStar(int mx, int my) {
+        double f = skyFocalPx(), best = 6.5;
+        int found = -1;
+        double[] sun = {-flight.eye[0], -flight.eye[1], -flight.eye[2]};
+        if (nearClick(sun, f, mx, my)) found = StarFlight.SUN;
+        StarSpace.Places p = flightStars();
+        if (p != null && found == -1) {
+            double[] at = flightAt(flight.eye);
+            for (int i = 0; i < p.n; i++) {
+                if (i >= p.brights && i < p.brights + p.faints && planetsOf(i) == null) continue;   // (the ones without a name are not offered)
+                double home = StarSpace.get().distance(i);
+                if (!(home > 0)) continue;
+                double m = StarSpace.magnitude(StarSpace.get().magnitude(StarCatalog.get(), SkyLight.get(), i), home, p.away(i, at));
+                if (m < best && nearClick(toStar(p, i), f, mx, my) && !hiddenByBody(toStar(p, i))) { best = m; found = i; }
+            }
+        }
+        if (alien != null && inFront(alienAt[0] + sunBarycenterX, alienAt[1] + sunBarycenterY, alienAt[2]) && Math.hypot(sunGX - mx, sunGY - my) < Math.max(12, sunGR)) found = alien.star();
+        StarPlanets q = alien == null || flight.starAway > 400 * StarFlight.AU ? null : planetsOf(alien.star());
+        double nearest = Double.MAX_VALUE;
+        if (q != null) for (int k = 0; k < q.planets.size(); k++) {
+            double[] c = starPlanetPlace(alien.star(), k), d = {c[0] - flight.eye[0], c[1] - flight.eye[1], c[2] - flight.eye[2]};
+            double n = StarFlight.length(d), r = Math.max(12, q.planets.get(k).radius() * EARTH_RADIUS_M / n * f);
+            double[] s = skyToScreen(d[0] / n, d[1] / n, d[2] / n, f, getWidth() / 2.0, getHeight() / 2.0);
+            if (s != null && Math.hypot(s[0] - mx, s[1] - my) < r && n < nearest && !hiddenByBody(d)) { nearest = n; found = pickPlanet(k); }
+        }
+        flight.picked = found;
+        if (found != -1) { flight.stop(); flightHost.face(toPicked()); }
+        repaint();
+    }
+
+    private boolean nearClick(double[] d, double f, int mx, int my) {
+        double n = StarFlight.length(d);
+        double[] q = skyToScreen(d[0] / n, d[1] / n, d[2] / n, f, getWidth() / 2.0, getHeight() / 2.0);
+        return q != null && Math.hypot(q[0] - mx, q[1] - my) < 12;
+    }
+
     void exitMoonView() {
         if (!moonViewActive) return;
         moonViewActive = false;
@@ -1163,6 +1750,7 @@ public class SolarSystemSimulation extends JPanel
     /** Switch the canvas to the sky as seen from the observer's location. */
     void enterSkyView() {
         exitMoonView();
+        exitFlight();
         if (earthExplorerActive) exitEarthExplorer();
         skyView();
         skyViewActive = true;
@@ -1689,6 +2277,14 @@ public class SolarSystemSimulation extends JPanel
                     if (a > 0) { sw += a; sq += a * irradianceAt(mx, my, mz) * drawnMoonGain(i, m); }
                 }
         }
+        StarPlanets s = alien == null ? null : planetsOf(alien.star());
+        if (s != null) for (StarPlanets.Planet b : s.planets) {
+            double[] r = inSystem(alien.star(), b.at(simTimeSec));
+            double x = alienAt[0] + r[0] + sunBarycenterX, y = alienAt[1] + r[1] + sunBarycenterY, z = alienAt[2] + r[2];
+            if (!inFront(x, y, z)) continue;
+            double a = discScreenArea(projX(x, y, z), projY(x, y, z), discRadiusPx(b.radius() * EARTH_RADIUS_M, x, y, z), w, h);
+            if (a > 0) { sw += a; sq += a * starlightAt(StarFlight.length(r) / StarFlight.AU); }
+        }
         return sw > 0 && sq > 0 ? sw / sq : 1;
     }
 
@@ -2147,6 +2743,18 @@ public class SolarSystemSimulation extends JPanel
             enterMoonView();
             return true;
         }
+        if (flying) {
+            if (code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_F) {
+                if (code != KeyEvent.VK_F && flight.going() != null) flight.stop(); else exitFlight();
+                return true;
+            }
+            if (code == KeyEvent.VK_G) { openTrips(); return true; }
+            if (flight.handleKey(code)) { repaint(); return true; }
+            if (code != KeyEvent.VK_SPACE && code != KeyEvent.VK_P && code != KeyEvent.VK_H && code != KeyEvent.VK_L && code != KeyEvent.VK_O && code != KeyEvent.VK_K) return false;
+        } else if (code == KeyEvent.VK_F && !lessonActive()) {
+            enterFlight();
+            return true;
+        }
         if (skyViewActive) {
             if (code == KeyEvent.VK_ESCAPE || code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_K) { exitSkyView(); return true; }
             if (skyView().handleKey(code)) return true;
@@ -2269,6 +2877,8 @@ public class SolarSystemSimulation extends JPanel
             setTimeScaleAndSync(proposed);
         } else if (moonViewActive) {
             moonView.zoom(e.getPreciseWheelRotation());
+        } else if (flying) {
+            flight.wheel(e.getPreciseWheelRotation());
         } else if (skyViewActive) {
             skyView().zoom(e.getPreciseWheelRotation());
         } else if (earthExplorerActive) {
@@ -2398,6 +3008,7 @@ public class SolarSystemSimulation extends JPanel
     private void handleClick(int mx, int my) {
         exitSearchModeIfActive();
         if (moonViewActive) { moonView.click(mx, my); return; }
+        if (flying) { pickStar(mx, my); return; }
         if (skyViewActive) { lessonSteer = false; skyView().click(mx, my); return; }
         if (earthExplorerActive) return;   // clicks don't select bodies while exploring Earth
         int cx = getWidth() / 2, cy = getHeight() / 2;
@@ -2504,8 +3115,8 @@ public class SolarSystemSimulation extends JPanel
         cutShot();                               // a click takes the view back from a shot in place
         pressX = e.getX(); pressY = e.getY();
         pressMoved = false;
-        pressOnRuler = !moonViewActive && handleScaleRulerClick(e.getX(), e.getY(), getHeight());
-        pressOnButton = !moonViewActive && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
+        pressOnRuler = !moonViewActive && !flying && handleScaleRulerClick(e.getX(), e.getY(), getHeight());
+        pressOnButton = !moonViewActive && !flying && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(e.getX(), e.getY());
         draggingView = !pressOnRuler && !pressOnButton;   // otherwise a bare drag orbits the view
         spinYawV = spinPitchV = 0;               // catching a spinning view stops it
         yawGoal = pitchGoal = Double.NaN;
@@ -2528,7 +3139,7 @@ public class SolarSystemSimulation extends JPanel
         missionPlayer.setPointer(e.getX(), e.getY(), false);
         if (click && !pressOnRuler) {
             if (lessonActive() && e.getClickCount() == 2) { lessonStudio.reaim(); }   // back to the step's view
-            else if (!moonViewActive && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
+            else if (!moonViewActive && !flying && !skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.click(e.getX(), e.getY())) { /* a mission button or craft */ }
             else handleClick(e.getX(), e.getY());
         }
         updateHoverCursor(e.getX(), e.getY());
@@ -2550,6 +3161,7 @@ public class SolarSystemSimulation extends JPanel
     private void updateHoverCursor(int mx, int my) {
         int type = Cursor.DEFAULT_CURSOR;
         if (moonViewActive) { if (moonView.onButton(mx, my)) type = Cursor.HAND_CURSOR; }
+        else if (flying) type = Cursor.DEFAULT_CURSOR;
         else if (!skyViewActive && !earthExplorerActive && !lessonActive() && missionPlayer.hitAt(mx, my)) type = Cursor.HAND_CURSOR;
         else if (getScaleRulerBounds(getHeight()).contains(mx, my)) type = Cursor.MOVE_CURSOR;
         else if (!skyViewActive && !earthExplorerActive && bodyUnder(mx, my)) type = Cursor.HAND_CURSOR;
@@ -2612,6 +3224,14 @@ public class SolarSystemSimulation extends JPanel
             geLat += Math.toDegrees(dyn);
             geLat = Math.max(-89.9, Math.min(89.9, geLat));
             geLon = ((geLon + 180) % 360 + 360) % 360 - 180;
+            lastDragX = e.getX();
+            lastDragY = e.getY();
+            repaint();
+            return;
+        }
+        if (flying) {                            // look around from where one is: the scene follows the pointer
+            double k = 1 / focalPx();
+            flightHost.turn(-(e.getX() - lastDragX) * k, (e.getY() - lastDragY) * k);
             lastDragX = e.getX();
             lastDragY = e.getY();
             repaint();
@@ -2707,7 +3327,21 @@ public class SolarSystemSimulation extends JPanel
         double cx = w / 2.0, cy = h / 2.0;
         Object oldAA = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        if (showConstellations) {
+        // In flight the lines run from star to star, and fade as the figures come apart.
+        double far = flying ? Math.max(0, 1 - StarFlight.length(flight.eye) / (60 * StarFlight.LY)) : 1;
+        if (showConstellations && flying && StarSpace.get() != null) {
+            g2.setStroke(new BasicStroke(1f));
+            g2.setColor(new Color(90, 130, 200, (int) (70 * far)));
+            double[] at = flightAt(flight.eye);
+            if (far > 0) for (StarSpace.Figure fig : StarSpace.get().figures(cat)) {
+                double[] last = null;
+                for (int k = 0; k < fig.star().length; k++) {
+                    double[] wv = eqToWorld(StarSpace.get().corner(cat, fig, k, at, starYears())), s = skyToScreen(wv[0], wv[1], wv[2], f, cx, cy);
+                    if (s != null && last != null) g2.draw(new java.awt.geom.Line2D.Double(last[0], last[1], s[0], s[1]));
+                    last = s;
+                }
+            }
+        } else if (showConstellations) {
             g2.setStroke(new BasicStroke(1f));
             g2.setColor(new Color(90, 130, 200, 70));
             for (StarCatalog.Figure fig : cat.figures) {
@@ -2774,11 +3408,14 @@ public class SolarSystemSimulation extends JPanel
      * middle of the view, the disc shows its surface, the planets and stars go dark, as they
      * do in any photograph of the Sun.
      */
-    static double sunAdaptation(double cx, double cy, double r, int w, int h) {
+    static double sunAdaptation(double cx, double cy, double r, int w, int h) { return sunAdaptation(cx, cy, r, w, h, 1); }
+
+    /** {@link #sunAdaptation} for a star whose disc is {@code radiance} times as bright as the Sun's. */
+    static double sunAdaptation(double cx, double cy, double r, int w, int h, double radiance) {
         double rho = SUN_METER_SPOT * Math.max(1, Math.min(w, h));
         double c = circleOverlap(r, rho, Math.hypot(cx - w / 2.0, cy - h / 2.0)) / (Math.PI * rho * rho);
         c = (c - 0.02) / 0.48;                              // a Sun of a few pixels isn't metered
-        return c <= 0 ? 1 : Math.pow(SUN_METER_TARGET / SolarDisc.RADIANCE, Math.min(1, c));
+        return c <= 0 ? 1 : Math.pow(SUN_METER_TARGET / (SolarDisc.RADIANCE * radiance), Math.min(1, c));
     }
 
     /** In a lesson, a Sun at least this many pixels in radius is what the viewer looks at. */
@@ -2842,9 +3479,12 @@ public class SolarSystemSimulation extends JPanel
         double sx = device ? at.getScaleX() : 1, sy = device ? at.getScaleY() : 1;
         int dw = (int) Math.ceil(w * sx), dh = (int) Math.ceil(h * sy);
         SkyLight sky = cat != null ? SkyLight.get() : null;
+        double[] away = flying && sky != null && StarSpace.get() != null ? flightSky(f) : null;   // where among the stars
         String key = dw + "x" + dh + ":" + (float) sx + ":" + (float) sy + (cat == null ? ":plain"
                 : ":" + (float) viewYawRad + ":" + (float) viewPitchRad + ":" + (float) viewRollRad + ":" + (float) f + ":" + starEpochYears + ":" + showConstellations
-                  + (skyCamera ? ":camera" + (float) viewExposure() : ":eye" + (float) eyeAdapt()));
+                  + (skyCamera ? ":camera" + (float) viewExposure() : ":eye" + (float) eyeAdapt())
+                  + (away == null ? "" : ":from" + Arrays.toString(away) + Arrays.toString(alienLeft)
+                          + (alien != null && alienNext < StarFlight.SYSTEM ? ":" + Math.round(2 * Math.log(bodyOverSky(f)) / Math.log(2)) : "")));
         if (skyBackground == null || !key.equals(skyBackgroundKey)) {
             if (skyBackground == null || skyBackground.getWidth() != dw || skyBackground.getHeight() != dh)
                 skyBackground = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_RGB);
@@ -2855,7 +3495,9 @@ public class SolarSystemSimulation extends JPanel
                 else { float[] old = skyLinear; IntStream.range(0, dh).parallel().forEach(y -> java.util.Arrays.fill(old, y * dw * 3, (y + 1) * dw * 3, 0f)); }
                 float[] lin = skyLinear;
                 double scale = SkyLight.S10 * (skyCamera ? viewExposure() : Math.pow(2, SkyLight.EYE_EV) * eyeAdapt());
-                sky.render(lin, dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), scale, !skyCamera, Math.sqrt(sx * sy),
+                if (away != null) sky.render(lin, dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), scale, !skyCamera, Math.sqrt(sx * sy),
+                        cat, starYears(), StarSpace.get(), away, alien != null, (float) bodyOverSky(f), alienLeft);
+                else sky.render(lin, dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), scale, !skyCamera, Math.sqrt(sx * sy),
                         cat, simTimeSec / (365.25 * DAY));
                 SkyLight.encode(lin, ((java.awt.image.DataBufferInt) skyBackground.getRaster().getDataBuffer()).getData(), dw, dh);
             }
@@ -2921,7 +3563,13 @@ public class SolarSystemSimulation extends JPanel
         if (vmax <= 0) return;
         boolean point = sunGR <= 2;
         double cx = point ? vis[0] * sx : sunGX * sx, cy = point ? vis[1] * sy : sunGY * sy, r = sunGR * Math.sqrt(sx * sy);
-        double e = viewExposure() * SolarDisc.RADIANCE * Math.PI * sunGR * sunGR * sx * sy * vmax;   // the light that reaches us
+        double[] rgb = alien == null ? SUN_RGB : alien.rgb();
+        double e = viewExposure() * SolarDisc.RADIANCE * (alien == null ? 1 : alien.radiance()) * Math.PI * sunGR * sunGR * sx * sy * vmax;   // the light that reaches us
+        if (flying) {                                             // from afar it is one of the stars: as bright as they are drawn
+            double as = Math.min(StarSpace.HOLD, StarSpace.flux((alien == null ? StarSpace.SUN_MV : alien.mv())
+                    + 5 * Math.log10((alien == null ? StarFlight.length(flight.eye) : flight.starAway) / StarFlight.PC / 10)));
+            e = Math.max(e, as / SkyLight.EYE_CELL_DEG2 * SkyLight.S10 * Math.pow(2, SkyLight.EYE_EV) * eyeAdapt() * sx * sy * vmax);
+        }
         double reach0 = SkyLight.haloReach(e, point ? 0 : r);
         final double reach = point ? Math.min(reach0, 256 + 4) : reach0;
         boolean spikes = skyCamera && apertureBlades >= 3;   // a camera's iris: the rays round the Sun
@@ -2933,7 +3581,7 @@ public class SolarSystemSimulation extends JPanel
         // A clear Sun's glare depends only on where and how bright it is: with the camera on the
         // Sun it is the same frame after frame.
         java.util.List<Object> key = spikes || !point && !sunOccluders.isEmpty() ? null
-                : java.util.List.of(dw, dh, cx, cy, point, r, e, vis[2], vis[3], vis[4]);
+                : java.util.List.of(dw, dh, cx, cy, point, r, e, rgb[2], vis[2], vis[3], vis[4]);
         if (key != null && key.equals(glareKey)) { drawGlareImage(g2, at, device, sx, sy, x0, y0, bw, bh); return; }
         glareKey = key;
         if (glareLinear == null || glareLinear.length != dw * dh * 3) glareLinear = new float[dw * dh * 3];
@@ -2942,7 +3590,7 @@ public class SolarSystemSimulation extends JPanel
                     Math.max(bh, glareImage == null ? 0 : glareImage.getHeight()), BufferedImage.TYPE_INT_ARGB_PRE);
         float[] gl = glareLinear;
         double e0 = e / vmax;                                     // the whole disc's light
-        double er = e0 * SUN_RGB[0] * vis[2], eg = e0 * SUN_RGB[1] * vis[3], eb = e0 * SUN_RGB[2] * vis[4];
+        double er = e0 * rgb[0] * vis[2], eg = e0 * rgb[1] * vis[3], eb = e0 * rgb[2] * vis[4];
         double fd = skyFocalPx() * Math.sqrt(sx * sy), vx = getWidth() / 2.0 * sx, vy = getHeight() / 2.0 * sy;
         SunSight.Seen seen = null;
         int n = 32;
@@ -2954,7 +3602,7 @@ public class SolarSystemSimulation extends JPanel
             // seen (SunSight.Glare): rays a grid step no wider than the halo's core apart.
             while (n < 64 && 2 * r / n > SkyLight.HALO_R0) n *= 2;
             seen = SunSight.trace(sunDir, sunAlphaEye, sunOccluders, n);
-            SunSight.Glare glare = new SunSight.Glare(seen, vx, vy, fd, e0 * SUN_RGB[0], e0 * SUN_RGB[1], e0 * SUN_RGB[2]);
+            SunSight.Glare glare = new SunSight.Glare(seen, vx, vy, fd, e0 * rgb[0], e0 * rgb[1], e0 * rgb[2]);
             java.util.stream.IntStream.range(y0, y1).parallel().forEach(y -> glare.draw(gl, dw, y, y + 1, cx, cy, reach));
         }
         if (spikes) {
@@ -2966,7 +3614,7 @@ public class SolarSystemSimulation extends JPanel
                 if (seen == null) seen = SunSight.trace(sunDir, sunAlphaEye, java.util.List.of(), n);
                 int cells = seen.n() * seen.n(), m = 0;
                 double[] px = new double[cells], py = new double[cells], li = new double[3 * cells];
-                double[] k = {e0 * SUN_RGB[0] / seen.full()[0], e0 * SUN_RGB[1] / seen.full()[1], e0 * SUN_RGB[2] / seen.full()[2]};
+                double[] k = {e0 * rgb[0] / seen.full()[0], e0 * rgb[1] / seen.full()[1], e0 * rgb[2] / seen.full()[2]};
                 for (int i = 0; i < cells; i++) {
                     // Only cells that carry light and lie in front of the lens are imaged (a cell
                     // at the lens's plane would project to infinity).
@@ -3211,12 +3859,15 @@ public class SolarSystemSimulation extends JPanel
 
         // The Sun on screen (at the origin, offset by the barycentre), and the exposure the
         // view takes from it: both are needed before anything is drawn.
-        double sunWorldX = sunBarycenterX;
-        double sunWorldY = sunBarycenterY;
-        double sunR = discRadiusPx(SUN_RADIUS_M, sunWorldX, sunWorldY, 0);
-        boolean sunVisible = inFront(sunWorldX, sunWorldY, 0);   // behind the camera when zoomed onto a day-side
-        double sunCX = projX(sunWorldX, sunWorldY, 0);
-        double sunCY = projY(sunWorldX, sunWorldY, 0);
+        // In flight beside another star, that is the sun here (see alien).
+        if (alien() != null) alienAt = starPlace(alien.star());
+        double sunWorldX = sunBarycenterX + (alien == null ? 0 : alienAt[0]);
+        double sunWorldY = sunBarycenterY + (alien == null ? 0 : alienAt[1]);
+        double sunWorldZ = alien == null ? 0 : alienAt[2];
+        double sunR = discRadiusPx(alien == null ? SUN_RADIUS_M : alien.radius() * SUN_RADIUS_M, sunWorldX, sunWorldY, sunWorldZ);
+        boolean sunVisible = inFront(sunWorldX, sunWorldY, sunWorldZ);   // behind the camera when zoomed onto a day-side
+        double sunCX = projX(sunWorldX, sunWorldY, sunWorldZ);
+        double sunCY = projY(sunWorldX, sunWorldY, sunWorldZ);
         double sunXpix = sunCX - sunR;
         double sunYpix = sunCY - sunR;
         bodyAdapt = cinematicFrame ? 1 : bodyAdaptation();
@@ -3229,7 +3880,7 @@ public class SolarSystemSimulation extends JPanel
         sunAdapt = cinematicFrame || !sunVisible || !shadingEnabled ? 1
                 : lessonActive() && shot == null && sunR >= LESSON_SUN_METER_R
                         && discScreenArea(sunCX, sunCY, sunR, getWidth(), getHeight()) > 0 ? SUN_METER_TARGET / SolarDisc.RADIANCE
-                : sunAdaptation(sunCX, sunCY, sunR, getWidth(), getHeight());
+                : sunAdaptation(sunCX, sunCY, sunR, getWidth(), getHeight(), alien == null ? 1 : alien.radiance());
         restExposure = bodyAdapt0 * sunAdapt;   // the view's own, before a meter weighs in
         if (autoWeight > 0) sunAdapt = Math.pow(sunAdapt, 1 - autoWeight);
         sunGlare = sunVisible && shadingEnabled;
@@ -3253,6 +3904,9 @@ public class SolarSystemSimulation extends JPanel
         // From here on the scene paints into the GPU frame's overlay.
         g2 = toGpuOverlay(g2);
 
+        // Its orbits and what is beyond it first: it and its planets hide what of them is behind.
+        if (alien != null) { drawStarOrbits(g2); drawStarPlanets(g2, true); }
+
         // Sun body: textured (emissive, slow equatorial spin) when a map exists,
         // otherwise a hot-core radial gradient.
         Paint oldPaint = g2.getPaint();
@@ -3273,12 +3927,19 @@ public class SolarSystemSimulation extends JPanel
 
         // Draw asteroid belt and Kuiper belt as rings
         if (sunClip != null) g2.setClip(sunClip);
-        drawAsteroidBeltRing(g2, cx, cy);
-        drawKuiperBeltRing(g2, cx, cy);
+        if (!lostInSun(3 * AU)) drawAsteroidBeltRing(g2, cx, cy);
+        if (!lostInSun(40 * AU)) drawKuiperBeltRing(g2, cx, cy);
 
         // Draw ice lines
-        drawIceLines(g2, cx, cy);
+        if (!lostInSun(5 * AU)) drawIceLines(g2, cx, cy);
         if (sunClip != null) g2.setClip(sceneClip);
+
+        if (alien != null) {
+            drawStarPlanets(g2, false);
+            if (showLabels && sunVisible && !hiddenByBody(new double[]{alienAt[0] - flight.eye[0], alienAt[1] - flight.eye[1], alienAt[2] - flight.eye[2]}))
+                pendingLabels.add(new LabelReq(flightHost.starName(alien.star()), sunCX, sunCY, sunR,
+                        flight.picked == alien.star() ? new Color(150, 220, 255) : new Color(255, 214, 120), 12f, false, 130, 0));
+        }
 
         // Draw planets and moons, far side first so nearer bodies occlude farther ones
         // (painter's algorithm) — the depth cue that makes the tilted view read as 3-D.
@@ -3290,6 +3951,7 @@ public class SolarSystemSimulation extends JPanel
         for (int oi = 0; oi < drawOrder.length; oi++) {
             int i = drawOrder[oi];
             if (isPlanetVisible(i)) continue;
+            if (flying && lostInSun(Math.sqrt(planetX[i] * planetX[i] + planetY[i] * planetY[i] + planetZ[i] * planetZ[i]))) continue;
 
             // Planet positions are heliocentric, so add Sun's barycentric offset
             double worldX = planetX[i] + sunBarycenterX;
@@ -3530,18 +4192,19 @@ public class SolarSystemSimulation extends JPanel
         }
 
         // Draw user-added comets / asteroids (with anti-sunward tails for comets)
-        if (!smallBodies.isEmpty()) {
+        boolean lost = lostInSun(100 * AU);                      // in flight, too far off to tell from the Sun
+        if (!smallBodies.isEmpty() && !lost) {
             drawSmallBodies(g2);
         }
 
         // Draw velocity vectors for planets (educational feature)
-        if (showVelocityVectors) {
+        if (showVelocityVectors && !lost) {
             drawVelocityVectors(g2, cx, cy);
         }
 
         // Spacecraft: trails and markers of the playing mission (and of any craft in flight),
         // and the planner's transfer arc.
-        if (!lessonActive() && !((cinematicFrame || shot != null) && !showLabels)) {   // spacecraft markers go with the labels
+        if (!lost && !lessonActive() && !((cinematicFrame || shot != null) && !showLabels)) {   // spacecraft markers go with the labels
             missionPlayer.paintScene(g2);
             if (transferPlanner != null && transferPlanner.isVisible()) transferPlanner.paintScene(g2);
         }
@@ -3560,6 +4223,7 @@ public class SolarSystemSimulation extends JPanel
             if (cinema != null) cinema.paint(g2, getWidth(), getHeight());
             return;
         }
+        if (flying) { paintFlight(g2); drawNotice(g2); return; }
         drawNotice(g2);
 
         // A shot in place: the scene alone, its title card and how to take the view back.
@@ -3821,6 +4485,21 @@ public class SolarSystemSimulation extends JPanel
 
     }
 
+    /** How far the camera is from the middle of the body it follows; else of the one it is close to; else of the Sun. */
+    private String cameraDistanceText() {
+        double d = computeCameraDistance();
+        double[] eye = {camX + viewSinY * viewSinP * d - sunBarycenterX, camY + viewCosY * viewSinP * d - sunBarycenterY, camZ + viewCosP * d};
+        int[] b = {-1, -1};
+        if (cameraFocusIndex >= 0 && (followingPlanet || followingMoon)) b = new int[]{cameraFocusIndex, followingMoon ? cameraFocusMoon : -1};
+        else {
+            double[] height = new double[1];
+            int[] near = flightHost.nearestBody(eye, height);
+            if (height[0] < 0.1 * StarFlight.length(eye)) b = near;
+        }
+        double[] at = flightHost.bodyPlace(b);
+        return StarFlight.distance(StarFlight.length(new double[]{eye[0] - at[0], eye[1] - at[1], eye[2] - at[2]})) + " from " + flightHost.bodyName(b);
+    }
+
     /**
      * Modern top-left HUD: a translucent rounded status panel with an accent
      * title bar and clean key/value rows. Replaces the old plain white text.
@@ -3837,8 +4516,8 @@ public class SolarSystemSimulation extends JPanel
 
         // Build rows
         java.util.List<String[]> rows = new ArrayList<>();
-        rows.add(new String[]{"Zoom", String.format("%.2f×  %s", currentZoom,
-                followingPlanet && autoZoomEnabled ? "Auto" : "Manual")});
+        rows.add(new String[]{"Camera", cameraDistanceText()
+                + (followingPlanet && autoZoomEnabled ? "  (auto)" : "")});
         rows.add(new String[]{"Time", formatTimeScale(timeScale)});
         String local = simLocalDateString();
         rows.add(new String[]{"Date", local != null ? local : simDateString()});
@@ -4284,10 +4963,45 @@ public class SolarSystemSimulation extends JPanel
         return inFront(wx, wy, wz) ? new double[]{ projX(wx, wy, wz), projY(wx, wy, wz) } : null;
     }
 
+    /**
+     * Add to {@code path} the points an orbit needs between two of its points to look smooth where
+     * it passes close by the eye. Where one end ({@code null}) is behind the camera, the line is
+     * taken up to the edge of what is in front.
+     */
+    private void bendOrbit(Path2D.Double path, double[] coef, double u0, java.awt.geom.Point2D p0, double u1, double[] p1, int depth) {
+        double[] pt = new double[3];
+        if (p0 == null || p1 == null) {
+            double lo = u0, hi = u1;                             // the edge lies between
+            double[] edge = null;
+            for (int n = 0; n < 24; n++) {
+                double u = (lo + hi) / 2;
+                boolean in = orbitScreenPoint(coef, u, pt);
+                if (in) edge = new double[]{u, pt[0], pt[1]};
+                if (in == (p1 == null)) lo = u; else hi = u;
+            }
+            if (p0 == null) {
+                if (edge == null) { path.moveTo(p1[0], p1[1]); return; }
+                path.moveTo(edge[1], edge[2]);
+                bendOrbit(path, coef, edge[0], path.getCurrentPoint(), u1, p1, 0);
+            } else if (edge != null) {
+                bendOrbit(path, coef, u0, p0, edge[0], new double[]{edge[1], edge[2]}, 0);
+                path.lineTo(edge[1], edge[2]);
+            }
+            return;
+        }
+        double u = (u0 + u1) / 2, dx = p1[0] - p0.getX(), dy = p1[1] - p0.getY(), l = Math.hypot(dx, dy);
+        if (depth > 12 || l < 2 || !orbitScreenPoint(coef, u, pt)) return;
+        double x = pt[0], y = pt[1], off = Math.abs((x - p0.getX()) * dy - (y - p0.getY()) * dx) / l;
+        if (off < 0.2 && depth > 0) return;
+        bendOrbit(path, coef, u0, p0, u, new double[]{x, y}, depth + 1);
+        path.lineTo(x, y);
+        bendOrbit(path, coef, u, path.getCurrentPoint(), u1, p1, depth + 1);
+    }
+
     /** The visible part of planet {@code i}'s orbit on screen, or null if none of it is in view. */
     private Path2D.Double orbitRingPath(int i) {
         double a = oscA[i];
-        int seg = orbitSegments(a);
+        int seg = flying ? 1024 : orbitSegments(a);              // (in flight more are added where the eye is near: bendOrbit)
         double[] coef = orbitCoefficients(i);
         int W = getWidth(), H = getHeight();
         double m = 48;
@@ -4324,7 +5038,7 @@ public class SolarSystemSimulation extends JPanel
             double px1 = pt[0], py1 = pt[1];
             boolean refine = true;
             if (in0 && in1) {
-                double grow = Math.hypot(px1 - px0, py1 - py0);
+                double grow = flying ? 1e9 : Math.hypot(px1 - px0, py1 - py0);     // (in flight the eye may be close to the line: skip nothing)
                 double lo = Math.min(px0, px1) - grow, hi = Math.max(px0, px1) + grow;
                 double tp = Math.min(py0, py1) - grow, bt = Math.max(py0, py1) + grow;
                 refine = !(hi < -m || lo > W + m || bt < -m || tp > H + m);
@@ -4344,10 +5058,11 @@ public class SolarSystemSimulation extends JPanel
                     if (j == j0) { in = in0; sx = px0; sy = py0; }
                     else if (j == j1) { in = in1; sx = px1; sy = py1; }
                     else { in = orbitScreenPoint(coef, 2 * Math.PI * j / seg, pt); sx = pt[0]; sy = pt[1]; }
+                    if (flying && (in || pen)) bendOrbit(path, coef, 2 * Math.PI * (j - 1) / seg, pen ? path.getCurrentPoint() : null, 2 * Math.PI * j / seg, in ? new double[]{sx, sy} : null, 0);
                     if (!in) { pen = false; continue; }
                     if (sx < minX) minX = sx; if (sx > maxX) maxX = sx;
                     if (sy < minY) minY = sy; if (sy > maxY) maxY = sy;
-                    if (!pen) { path.moveTo(sx, sy); pen = true; } else path.lineTo(sx, sy);
+                    if (!pen && !(flying && j > 0)) { path.moveTo(sx, sy); pen = true; } else { path.lineTo(sx, sy); pen = true; }
                     any = true;
                 }
             } else {
@@ -4474,6 +5189,7 @@ public class SolarSystemSimulation extends JPanel
     private String aiContextSnapshotNow() {
         StringBuilder b = new StringBuilder(4096);
         b.append("Current view: ").append(moonViewActive ? "Standing on the Moon, at the Apollo 17 landing site"
+                : flying ? "Flying through space, " + StarFlight.distance(StarFlight.length(flight.eye)) + " from the Sun"
                 : skyViewActive ? "Sky from Earth (planetarium)"
                 : earthExplorerActive ? "Earth Explorer (zoomed-in globe)" : "3-D Solar System").append('\n');
         b.append("Simulated date/time (UTC): ").append(simDateString()).append('\n');
@@ -5300,6 +6016,7 @@ public class SolarSystemSimulation extends JPanel
         if (p == null || !ensureEarthExplorerTextures()) return;
         eclPath = p; eclPathFor = tNear;
         exitMoonView();
+        exitFlight();
         if (skyViewActive) exitSkyView();
         simulationPaused = true;
         goToSimTime(p.tGreatest());
@@ -5323,6 +6040,7 @@ public class SolarSystemSimulation extends JPanel
 
     private void enterEarthExplorer() {
         exitMoonView();
+        exitFlight();
         if (!ensureEarthExplorerTextures()) return;   // no Earth map on disk: stay in the solar view
         double[] c = earthSubViewerLatLon();
         geLat = c[0];
@@ -6185,7 +6903,7 @@ public class SolarSystemSimulation extends JPanel
     /** Radius (m) of the body the camera is following, or 0. */
     double followedRadiusMeters() {
         int i = cameraFocusIndex;
-        if (i < 0) return 0.0;
+        if (i < 0 || flying) return 0.0;
         if (followingMoon && cameraFocusMoon >= 0 && cameraFocusMoon < MOON_RADIUS_M[i].length) return MOON_RADIUS_M[i][cameraFocusMoon];
         if (followingPlanet) return RADIUS_M[i];
         return 0.0;
@@ -6792,6 +7510,7 @@ public class SolarSystemSimulation extends JPanel
                 TexLevel t = texFinest("earth_clouds", radDevTex);
                 s.cloudRGB = t.px(); s.cloudW = t.w(); s.cloudH = t.h(); s.cloudLod = lod(t, radDevTex);
             }
+            s.star = sunLimb ? alien : null;
             s.occ = doShadows ? occ : null; s.occN = doShadows ? occN : 0; s.sunAlpha = sunAlpha;
             if (atmo != null && !emissive) s.sun = sunBehind(atmo, lens, px, py, pr, 1 / radDev);
             if (doShadows && occN > 0 && umbra != null) { s.umbra = umbra; s.umbraScale = umbraScale; }
@@ -6819,7 +7538,7 @@ public class SolarSystemSimulation extends JPanel
             sh.pX = fr[0]; sh.pY = fr[1]; sh.pZ = fr[2]; sh.aX = fr[3]; sh.aY = fr[4]; sh.aZ = fr[5];
             sh.bX = fr[6]; sh.bY = fr[7]; sh.bZ = fr[8];
             sh.tex = t.px(); sh.tw = t.w(); sh.th = t.h(); sh.spin = spin; sh.emissive = emissive;
-            sh.lx = L[0]; sh.ly = L[1]; sh.lz = L[2]; sh.lunarL = lunarL; sh.sunLimb = sunLimb;
+            sh.lx = L[0]; sh.ly = L[1]; sh.lz = L[2]; sh.lunarL = lunarL; sh.sunLimb = sunLimb; sh.star = sunLimb ? alien : null;
             sh.phaseA = phaseA; sh.shineA = shineA;
             if (shine != null && !emissive) { sh.shine = shine; sh.shineL = shineL; }
             sh.doShadows = doShadows; sh.occ = occ; sh.occN = occN; sh.sunAlpha = sunAlpha;
@@ -7306,6 +8025,7 @@ public class SolarSystemSimulation extends JPanel
         double pX, pY, pZ, aX, aY, aZ, bX, bY, bZ;
         int[] tex; int tw, th; double spin; boolean emissive;
         double lx, ly, lz, lunarL; boolean sunLimb;
+        StarSpace.Sun star;                            // another star's disc in place of the Sun's, or null
         double phaseA = 1, shineA = 1;     // regolith's fall with phase, for sunlight and planetshine (LinearLight.regolithPhase)
         double[] shine; double shineL;      // planetshine {dir xyz, linear rgb} or null
         boolean doShadows; double[] occ; int occN; double sunAlpha;
@@ -7408,9 +8128,9 @@ public class SolarSystemSimulation extends JPanel
                         if (emissive && sunLimb) {
                             // The photosphere (SolarDisc): its true radiance, limb darkening per
                             // channel, and granulation turning with the Sun.
-                            SolarDisc.limb(mu, sl);
+                            SolarDisc.limb(star == null ? SolarDisc.LIMB : star.limb(), mu, sl);
                             double q = Math.cos(lat), lo = lon - spin;
-                            double k = SolarDisc.RADIANCE * SolarDisc.granulation(q * Math.cos(lo), q * Math.sin(lo), Math.sin(lat), mu, rad);
+                            double k = SolarDisc.RADIANCE * (star == null ? 1 : star.radiance()) * SolarDisc.granulation(q * Math.cos(lo), q * Math.sin(lo), Math.sin(lat), mu, star == null ? rad : 0);
                             lr = sl[0] * k; lg = sl[1] * k; lb = sl[2] * k;
                         } else if (emissive) {
                             lr = DEC[sr]; lg = DEC[sg]; lb = DEC[sb];
@@ -8607,7 +9327,10 @@ public class SolarSystemSimulation extends JPanel
         // A playing mission steers the camera onto its spacecraft (and paces the clock).
         missionPlayer.tick(dtReal);
         boolean missionCam = missionPlayer.controlsCamera();
-        if (missionCam) {
+        if (flying) {
+            flight.tick(dtReal);
+            placeFlight();
+        } else if (missionCam) {
             cameraIsApproaching = moonCameraIsApproaching = false;
         } else if (followingMoon && cameraFocusIndex >= 0 && cameraFocusMoon >= 0) {
             /* ---------- MOON FOLLOWING ---------- */
@@ -8698,7 +9421,7 @@ public class SolarSystemSimulation extends JPanel
 
         // Keep the followed body vertically centred under an oblique (tilted) view, so its
         // out-of-plane height doesn't push it off-screen when zoomed in.
-        if (missionCam) {
+        if (missionCam || flying) {
             // camZ was set on the spacecraft by the mission player.
         } else if (followingMoon && cameraFocusIndex >= 0 && cameraFocusMoon >= 0) {
             camZ = planetZ[cameraFocusIndex] + moonRelPos(cameraFocusIndex, cameraFocusMoon)[2];
@@ -8715,11 +9438,12 @@ public class SolarSystemSimulation extends JPanel
         /* ----- SMOOTH ZOOM INTERPOLATION ----- */
         // Auto-framing glides in log scale: a flight from the whole system to one planet is a
         // steady approach, not a lurch most of the way in the first frame.
-        if (autoZoomEnabled && Double.isNaN(zoomGoal) && targetZoom > 0 && currentZoom > 0) {
+        if (autoZoomEnabled && !flying && Double.isNaN(zoomGoal) && targetZoom > 0 && currentZoom > 0) {
             double lerp = 1 - Math.exp(-ZOOM_SPEED * dtReal);
             currentZoom *= Math.exp(Math.log(targetZoom / currentZoom) * lerp);
         }
         easeCamera(dtReal);
+        if (flying) placeFlight();                               // (the view has turned: about the camera)
         if (earthExplorerActive) {
             double lerp = 1 - Math.exp(-ZOOM_SPEED * dtReal);
             geZoom *= Math.exp(Math.log(geTargetZoom / geZoom) * lerp);   // a steady descent, in log scale
@@ -8762,7 +9486,7 @@ public class SolarSystemSimulation extends JPanel
     private boolean frameNeedsPaint() {
         long now = System.nanoTime();
         long sig = sceneSignature();
-        boolean live = !simulationPaused || lessonActive() || moonViewActive || skyViewActive || earthExplorerActive
+        boolean live = !simulationPaused || lessonActive() || moonViewActive || flying || skyViewActive || earthExplorerActive
                 || missionPlayer.isActive() || now - lastInputNanos < INPUT_GRACE_NS;
         if (live || sig != lastPaintSig || now - lastPaintNanos > IDLE_REPAINT_NS) {
             lastPaintSig = sig;
@@ -8791,6 +9515,7 @@ public class SolarSystemSimulation extends JPanel
      * is always drawn.
      */
     private boolean moonRingMayShow(int i, int m, double worldX, double worldY, double worldZ) {
+        if (!moonApart(i, m)) return false;
         double r = 2.0 * MOON_A_M[i][m] * (1.0 + moonEcc(i, m));
         double camDist = cameraDistanceMeters();
         double zc = viewDepth(worldX, worldY, worldZ);
@@ -8920,7 +9645,7 @@ public class SolarSystemSimulation extends JPanel
             }
 
             g2.setColor(Color.WHITE);
-            if (bodyNamesOn && i != lessonSized && (!(cinematicFrame || shot != null) || showLabels)) g2.drawString(MOON_NAMES[i][m], (int)(mpx + mr + 4), (int)(mpy - mr - 2));
+            if (moonApart(i, m) && bodyNamesOn && i != lessonSized && (!(cinematicFrame || shot != null) || showLabels)) g2.drawString(MOON_NAMES[i][m], (int)(mpx + mr + 4), (int)(mpy - mr - 2));
 
             if (followingPlanet && selectedMoon == m) {
                 g2.setColor(Color.YELLOW);
@@ -9594,6 +10319,7 @@ public class SolarSystemSimulation extends JPanel
         if (earthExplorerActive) exitEarthExplorer();
         if (skyViewActive) exitSkyView();
         exitMoonView();
+        exitFlight();
         cinemaSaved = new Object[]{
             showPlanetOrbits, showLabels, showOnlySelected, shadingEnabled, showAtmosphere, showRings,
             timeScale, simulationPaused, simTimeSec, camX, camY, camZ, currentZoom, targetZoom,
@@ -10017,7 +10743,7 @@ public class SolarSystemSimulation extends JPanel
      */
     void recordCinemaKey() {
         if (cinema != null) return;
-        if (skyViewActive || earthExplorerActive || moonViewActive) { flashNotice("Keys are recorded from the 3-D view"); return; }
+        if (skyViewActive || earthExplorerActive || moonViewActive || flying) { flashNotice("Keys are recorded from the 3-D view"); return; }
         String target; double r;
         if (followingMoon && cameraFocusIndex >= 0 && cameraFocusMoon >= 0) {
             target = MOON_NAMES[cameraFocusIndex][cameraFocusMoon]; r = MOON_RADIUS_M[cameraFocusIndex][cameraFocusMoon];
@@ -10599,6 +11325,7 @@ public class SolarSystemSimulation extends JPanel
         if (query == null) return;
         query = query.trim();
         if (query.isEmpty()) return;
+        exitFlight();
 
         String qLower = query.toLowerCase();
 
@@ -10720,6 +11447,7 @@ public class SolarSystemSimulation extends JPanel
         if (suppressTreeSelection || path == null) return;
         Object last = ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
         if (!(last instanceof TreeBody body)) return;
+        exitFlight();
         if ("planet".equals(body.type)) {
             followingPlanet = true;
             followingMoon = false;
