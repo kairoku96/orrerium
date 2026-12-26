@@ -55,19 +55,28 @@ record MoonLight(double[] sun, double sunRadius, double sunlight, double sunSeen
         double phase = Math.acos(Math.max(-1, Math.min(1, cos)));
         // As SolarSystemSimulation.planetshine: a Lambert sphere of Earth's geometric albedo.
         double e = (EARTH_KM / de) * (EARTH_KM / de) * LinearLight.lambertPhase(phase) * sq(AU_KM / norm(earthToSun));
-        // An eclipse: Earth, and its air up to where it neither bends nor dims, hide the Sun; the air
-        // below that bends some light round. The two add up to all the light there is (see UmbraLight).
         double alpha = Math.asin(SUN_KM / ds), full = sq(AU_KM / ds), sep = MoonSky.angle(seen, toEarth), share = 1;
         double[] bent = new double[3];
         if (sep < 0.06) {
-            share = clear(sep / alpha, Math.asin((UmbraLight.R_KM + UmbraLight.H_TOP_KM) / de) / alpha);
-            // The site from the shadow's axis: the line from the Sun, where it is seen, through Earth.
-            double off = de * ds * Math.sin(sep) / Math.sqrt(ds * ds + de * de - 2 * ds * de * Math.cos(sep));
-            UmbraLight.earth(Math.sqrt(de * de - off * off), alpha).at(off / UmbraLight.R_KM, bent);
+            share = throughShadow(sep, de, ds, alpha, bent);
             for (int c = 0; c < 3; c++) bent[c] *= full;
         }
         return new MoonLight(local(g, M, seen), alpha, full * share, share,
                 local(g, M, toEarth), Math.asin(EARTH_KM / de), phase, new double[]{e * EARTH_ALBEDO[0], e * EARTH_ALBEDO[1], e * EARTH_ALBEDO[2]}, bent);
+    }
+
+    /**
+     * Sunlight in an eclipse by Earth, 1 being all of it, at a point {@code de} km from Earth and
+     * {@code ds} km from the Sun, which stand {@code sep} apart in its sky; {@code alpha} is the
+     * Sun's angular radius. Earth, and its air up to where it neither bends nor dims, hide the
+     * Sun: the share they leave is returned. The air below that bends some light round, into
+     * {@code bent} (r, g, b). The two add up to all the light there is (see {@link UmbraLight}).
+     */
+    static double throughShadow(double sep, double de, double ds, double alpha, double[] bent) {
+        // The point from the shadow's axis: the line from the Sun, where it is seen, through Earth.
+        double off = de * ds * Math.sin(sep) / Math.sqrt(ds * ds + de * de - 2 * ds * de * Math.cos(sep));
+        UmbraLight.earth(Math.sqrt(de * de - off * off), alpha).at(off / UmbraLight.R_KM, bent);
+        return clear(sep / alpha, Math.asin((UmbraLight.R_KM + UmbraLight.H_TOP_KM) / de) / alpha);
     }
 
     /** The share of the Sun's light past a dark disc {@code r} solar radii wide, {@code d} from its centre, its limb darkened as {@link LinearLight#sunLimb}. */

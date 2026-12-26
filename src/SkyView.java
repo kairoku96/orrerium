@@ -121,6 +121,7 @@ final class SkyView {
         double mag;            // visual magnitude
         double phaseAngle;     // Sun–object–observer angle (rad)
         double[] sunDir;       // object → Sun unit vector (ecliptic J2000)
+        EarthShadow shadow;    // Earth's shadow on the Moon in a lunar eclipse, else null
         double alt, az;        // apparent (refracted) altitude, azimuth (rad)
         int rgb;
         double sx, sy, rPx;    // screen placement this frame (rPx = disc radius, 0 if a point)
@@ -189,6 +190,9 @@ final class SkyView {
         setPhase(moon, moonHelio);
         double ip = Math.toDegrees(moon.phaseAngle);
         moon.mag = -12.73 + 0.026 * ip + 4e-9 * Math.pow(ip, 4) + 5 * Math.log10(moon.distAU * AU_KM / 384_400.0);
+        // In a lunar eclipse it fades by the light Earth's shadow takes from its disc.
+        if (!probing) moon.shadow = EarthShadow.on(km(mg), new double[]{-E[0] * AU_KM, -E[1] * AU_KM, -E[2] * AU_KM}, beta, moon.dir);
+        if (moon.shadow != null) moon.mag -= 2.5 * Math.log10(moon.shadow.share);
         objs.add(moon);
 
         // Planets, dwarf planets and their moons.
@@ -284,6 +288,8 @@ final class SkyView {
         double k = Math.sqrt(Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
         return (r1 * r1 * c1 + r2 * r2 * c2 - 0.5 * k) / (Math.PI * r1 * r1);
     }
+
+    private static double[] km(double[] au) { return new double[]{au[0] * AU_KM, au[1] * AU_KM, au[2] * AU_KM}; }
 
     /** Phase geometry: object → Sun direction and the Sun–object–observer angle. */
     private void setPhase(Obj o, double[] helio) {
@@ -1026,7 +1032,7 @@ final class SkyView {
             // (held to the sky behind it, as the stars are: Venus goes before a nearby horizon glow)
             double m = o.mag + extinction(o.alt) - limitDelta(v[0], v[1], v[2]);
             boolean isSun = o.name.equals("Sun");
-            int rgb = isSun ? o.rgb : throughAir(o.rgb, v);
+            int rgb = isSun ? o.rgb : throughAir(lightColour(o), v);
             if (!isSun && m > limitMag + 0.3 && rPx < 1.5) continue;
             if (o.moonOf >= 0 && !o.name.equals("Moon") && moonHiddenByParent(o)) continue;
             o.onScreen = true;
@@ -1059,6 +1065,22 @@ final class SkyView {
                 g2.draw(new Ellipse2D.Double(s[0] - rr, s[1] - rr, 2 * rr, 2 * rr));
             }
         }
+    }
+
+    /** A body's colour as a point of light: the Moon's is that of the light Earth's shadow leaves it, as bright as before (its magnitude has the fading). */
+    private static int lightColour(Obj o) {
+        if (o.shadow == null) return o.rgb;
+        double[] a = new double[3];
+        double was = 0, is = 0;
+        for (int c = 0; c < 3; c++) {
+            double l = LinearLight.DECODE[(o.rgb >> (16 - 8 * c)) & 0xFF];
+            a[c] = l * o.shadow.mean[c];
+            was = Math.max(was, l);
+            is = Math.max(is, a[c]);
+        }
+        int out = 0;
+        for (int c = 0; c < 3; c++) out = out << 8 | LinearLight.toCode(a[c] * was / is);
+        return out;
     }
 
     /**
@@ -1214,6 +1236,10 @@ final class SkyView {
      * the rings' shadow falls on the globe, and when the Sun lights the face of the rings
      * turned away from us we see them dimly, by light filtering through.
      *
+     * <p>In a lunar eclipse each point of the Moon has the light {@link EarthShadow} leaves it: red
+     * and down to a hundred-thousandth of sunlight, too little for the picture's 8-bit codes, so it
+     * is kept apart until the exposure is set ({@link #eclipseGain}).
+     *
      * <p>The air between us and the body dims it and adds its own light ({@link #seeThroughAir}).
      */
     private void drawSphere(Graphics2D g2, Obj o, double x, double y, double r, double[][] axes) {
@@ -1239,6 +1265,8 @@ final class SkyView {
         double scale = (size - 1) / 2.0 / (r * half) * r;    // px per planet radius (≈ r, capped)
         BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         int[] px = new int[size * size];
+        float[] sunlight = o.shadow == null ? null : new float[size * size * 3];   // of full sunlight, at each pixel
+        double[] sl = new double[3];
         double ambient = o.name.equals("Moon") ? 0.025 : 0.0;   // earthshine on the Moon's night side
         // Exposure: the albedo map is dim grey, but the sunlit Moon against a night sky is about
         // the brightest thing a display can show — expose it up (channels clamp at white).
@@ -1249,6 +1277,7 @@ final class SkyView {
         // turned from the Sun shows only a faint glow of light filtering through.
         double sunElev = Math.min(1, Math.abs(sP) * 10);
         double light = 0;                                    // the sunlit pixels' light, summed
+        double full2 = 0, left1 = 0, left2 = 0;              // its square; both again in Earth's shadow
         double ringLight = litFace ? 0.92 * Math.min(1, 0.1 + sunElev) : 0.25 * sunElev;
         for (int j = 0; j < size; j++) {
             double v = (c0 - j) / scale;
@@ -1267,6 +1296,10 @@ final class SkyView {
                     double nz = u * right[2] + v * up[2] - w * L[2];
                     double lit = Math.max(0, nx * S[0] + ny * S[1] + nz * S[2]);
                     sunlit = lit > 0;
+                    if (sunlight != null) {
+                        o.shadow.at(nx, ny, nz, sl);
+                        for (int c = 0; c < 3; c++) sunlight[(j * size + i) * 3 + c] = (float) sl[c];
+                    }
                     double shade = Math.min(1, ambient + lit * (0.6 + 0.4 * Math.pow(w, 0.3))) * gain;
                     if (lut != null && lit > 0 && Math.abs(sP) > 1e-6) {
                         // Ring shadow: follow the ray toward the Sun to the ring plane.
@@ -1326,13 +1359,34 @@ final class SkyView {
                 px[j * size + i] = out;
                 if (sunlit || rAlpha > 0) light += (out >>> 24) / 255.0 * (0.2126 * LinearLight.DECODE[(out >> 16) & 0xFF]
                         + 0.7152 * LinearLight.DECODE[(out >> 8) & 0xFF] + 0.0722 * LinearLight.DECODE[out & 0xFF]);
+                if (sunlight != null) {
+                    double full = 0, now = 0;
+                    for (int c = 0; c < 3; c++) {
+                        double l = LUM[c] * LinearLight.DECODE[(out >> (16 - 8 * c)) & 0xFF];
+                        full += l;
+                        now += l * sunlight[(j * size + i) * 3 + c];
+                    }
+                    full2 += full * full;
+                    left1 += now;
+                    left2 += now * now;
+                }
             }
         }
         int left = (int) Math.round(x - c0), top = (int) Math.round(y - c0);
-        if (showAtmosphere) {
-            // The pixels' mean I/F, from the magnitude: irradiance (Sun at 1 AU = 1) = Σ I/F · dΩ / π.
-            double px1 = Math.asin(Math.min(1, o.radiusKm / (o.distAU * AU_KM))) / scale;
-            seeThroughAir(px, size, left, top, o, Math.PI * Math.pow(10, -0.4 * (o.mag + 26.74)) / (light * px1 * px1));
+        // The pixels' mean I/F, from the magnitude: irradiance (Sun at 1 AU = 1) = Σ I/F · dΩ / π.
+        double angR = Math.asin(Math.min(1, o.radiusKm / (o.distAU * AU_KM))), px1 = angR / scale;
+        double irr = Math.pow(10, -0.4 * (o.mag + 26.74)), eye = crescentGain(o.phaseAngle);
+        if (sunlight != null) {
+            irr /= o.shadow.share;                           // the picture is of the Moon in full sunlight
+            eye *= eclipseGain(irr / (angR * angR), left2 / left1 / (full2 / light));
+        }
+        if (showAtmosphere) seeThroughAir(px, sunlight, size, left, top, o, Math.PI * irr / (light * px1 * px1), eye);
+        else if (sunlight != null) {
+            for (int k = 0; k < px.length; k++) {
+                int out = px[k] >>> 24;
+                for (int c = 0; c < 3; c++) out = out << 8 | LinearLight.toCode(Math.min(1, eye * sunlight[3 * k + c] * LinearLight.DECODE[px[k] >> (16 - 8 * c) & 0xFF]));
+                px[k] = out;
+            }
         }
         img.setRGB(0, 0, size, size, px, 0, size);
         g2.drawImage(img, left, top, null);
@@ -1350,6 +1404,17 @@ final class SkyView {
     private static final double CRESCENT_GAIN_MAX = 6;
 
     /**
+     * How much more exposure the eclipsed Moon's picture gets than the full Moon's: what the eye
+     * gains in adapting from the full disc's luminance {@code y} (I/F) to {@code level} of it, by
+     * the same law as for the sky ({@link GroundSky#exposure}). That makes up for most of the
+     * fading but not all, so a Moon in the umbra, 1/10,000 as bright, still looks dim. The disc's
+     * luminance is the mean over the light that comes from it, not over its area: the eye adapts
+     * to what is left in sunlight, however thin, not to the shadow beside it.
+     */
+    private static double eclipseGain(double y, double level) { return GroundSky.exposure(y * level) / GroundSky.exposure(y); }
+    private static final double[] LUM = {0.2126, 0.7152, 0.0722};
+
+    /**
      * A body's picture as seen through the air: its light dimmed and reddened on the way, plus the
      * light the air in front of it scatters toward us, the same as in the sky beside it. So by day
      * the Moon's night side is as blue as the sky, and its sunlit side is that much brighter.
@@ -1361,13 +1426,15 @@ final class SkyView {
      * the dark the sky's would turn any planet into a white blot; the eye adapts to a bright disc
      * by itself, so there the picture's own exposure stays, dimmed near the horizon only as far as
      * the reddest light is. (A crescent is lit at a slant, so its surface is dimmer than a full
-     * disc's and the eye opens up more: {@link #crescentGain}.) The colours are those of the body overhead.
+     * disc's, and an eclipsed Moon dimmer still, and the eye opens up more: by {@code eye}, from
+     * {@link #crescentGain} and {@link #eclipseGain}.) The colours are those of the body overhead.
+     * {@code sunlight} is the share of full sunlight on each pixel (r, g, b) in a lunar eclipse, or null.
      *
      * <p>The Sun's disc is drawn as through a dark filter, and so is what is in front of it: the
      * Moon stays dark there, as eclipse glasses show it, until totality, when the filter comes
      * off. Around the disc, the Sun's glow lies over the Moon as it does over the sky.
      */
-    private void seeThroughAir(int[] px, int size, int left, int top, Obj o, double perUnit) {
+    private void seeThroughAir(int[] px, float[] sunlight, int size, int left, int top, Obj o, double perUnit, double eye) {
         GroundSky.Sky gs = groundSky();
         GroundSky air = GroundSky.earth(airDensity);
         double[] T = new double[3], Tz = new double[3], none = new double[3];
@@ -1376,7 +1443,7 @@ final class SkyView {
         double most = Math.max(1e-30, Math.max(T[0] / Tz[0], Math.max(T[1] / Tz[1], T[2] / Tz[2])));
         float[][] body = new float[3][256];                    // display light of each code of the picture
         for (int c = 0; c < 3; c++) {
-            double k = T[c] * Math.min(perUnit * skyExposure, crescentGain(o.phaseAngle) / (Tz[c] * most));
+            double k = T[c] * Math.min(perUnit * skyExposure, eye / (Tz[c] * most));
             for (int i = 0; i < 256; i++) body[c][i] = (float) (k * LinearLight.DECODE[i]);
         }
         // The air's light, on a grid of a few pixels, interpolated between its points.
@@ -1418,7 +1485,9 @@ final class SkyView {
                 int out = p >>> 24, hsh = noise(left + i, top + j);
                 for (int c = 0; c < 3; c++) {
                     float t0 = grid[g + c] + (grid[g + 3 + c] - grid[g + c]) * fx, t1 = grid[h + c] + (grid[h + 3 + c] - grid[h + c]) * fx;
-                    double lin = clear * (body[c][(p >> (16 - 8 * c)) & 0xFF] + t0 + (t1 - t0) * fy);
+                    float b = body[c][(p >> (16 - 8 * c)) & 0xFF];
+                    if (sunlight != null) b *= sunlight[(j * size + i) * 3 + c];
+                    double lin = clear * (b + t0 + (t1 - t0) * fy);
                     double code = SRGB1024[(int) (Math.min(1, lin) * (SRGB1024.length - 1) + 0.5)];
                     if (glare > 0) {
                         int c0 = glowC[s].getRGB() >> (16 - 8 * c) & 0xFF, c1 = glowC[s + 1].getRGB() >> (16 - 8 * c) & 0xFF;
