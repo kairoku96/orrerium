@@ -182,6 +182,10 @@ final class SunSight {
         private static final double STEP = 1.12;
         /** Bin width (px) of the source's light projected across a ray. */
         private static final double BIN = 0.5;
+        /** The fewest bins to a spread once they are widened. */
+        private static final double FINE = 10;
+        /** Steps to a pixel along a ray, in the table of its spread. */
+        private static final int ALONG = 4;
         /**
          * The source's light (pixel-summed, display units) above which its rays are drawn softer
          * than optics alone would give (see {@link #knee}): a Sun no more than about this bright
@@ -262,6 +266,13 @@ final class SunSight {
             double sigTop = Math.sqrt(sig[0] * sig[0] + reach * reach * fanSd * fanSd) * STEP;
             int levels = (int) Math.ceil(Math.log(sigTop / sigMin) / Math.log(STEP)) + 1;
             int lines = blades % 2 == 0 ? blades / 2 : blades;
+            // The level each colour's spread falls on, by the distance along a ray, ALONG to a pixel:
+            // it depends on nothing else, and its logarithm would be most of the work of a pixel.
+            final double[] at = new double[3 * ((int) (reach * ALONG) + 3)];
+            for (int i = 0; i < at.length; i++) {
+                double a = i / 3 / (double) ALONG * fanSd, sc = sig[i % 3];
+                at[i] = Math.max(0, Math.log(Math.sqrt(sc * sc + a * a) / sigMin) / Math.log(STEP));
+            }
             for (int k = 0; k < lines; k++) {
                 double phi = Math.PI / 2 + Math.PI * k / lines;          // one ray straight up
                 double dx = Math.cos(phi), dy = Math.sin(phi), nx = -dy, ny = dx;
@@ -293,20 +304,29 @@ final class SunSight {
                 }
                 // That profile blurred across by each spread σ_l = sigMin·STEP^l, out to 4σ either side.
                 // The levels are independent, so they run in parallel; each level's Gaussian taps are
-                // worked out once for its three colours (the widest are a thousand taps across).
+                // worked out once for its three colours. A wide blur is smooth, so it is worked out on
+                // bins 2, 4, 8… times as wide, FINE or more to a spread.
                 final double[][] prof = new double[levels * 3][];
                 final int[] off = new int[levels];
+                final double[] bin = new double[levels];               // each level's bin width, px
                 final int fnb = nb;
                 java.util.stream.IntStream.range(0, levels).parallel().forEach(l -> {
                     double s = sigMin * Math.pow(STEP, l);
-                    int pad = (int) Math.ceil(4 * s / BIN);
+                    int by = 1;
+                    while (2 * by * BIN * FINE <= s) by *= 2;
+                    double wide = bin[l] = by * BIN;
+                    int pad = (int) Math.ceil(4 * s / wide), m = (fnb + by - 1) / by;
                     off[l] = pad;
-                    double[] tap = new double[2 * pad + 1];
-                    for (int q = -pad; q <= pad; q++) tap[q + pad] = gauss(q * BIN, s);
+                    double[] tap = new double[2 * pad + 1], in = bl;
+                    for (int q = -pad; q <= pad; q++) tap[q + pad] = gauss(q * wide, s);
+                    if (by > 1) {
+                        in = new double[3 * m];
+                        for (int j = 0; j < 3 * fnb; j++) in[j / 3 / by * 3 + j % 3] += bl[j];
+                    }
                     for (int c = 0; c < 3; c++) {
-                        double[] p = new double[fnb + 2 * pad];
-                        for (int j = 0; j < fnb; j++) {
-                            double e = bl[3 * j + c];
+                        double[] p = new double[m + 2 * pad];
+                        for (int j = 0; j < m; j++) {
+                            double e = in[3 * j + c];
                             if (!(e > 0)) continue;
                             for (int q = 0; q < tap.length; q++) p[j + q] += e * tap[q] * BIN;
                         }
@@ -334,13 +354,14 @@ final class SunSight {
                         double px = (alongX ? uc : v + 0.5) - fcx, py = (alongX ? v + 0.5 : uc) - fcy;
                         double s = px * dx + py * dy, t = px * nx + py * ny, s2 = s * s;
                         if (s2 > fReach * fReach) continue;
-                        double x = (t - ftmin) / BIN - 0.5;
+                        double x = t - ftmin, sa = Math.abs(s) * ALONG;
+                        int ia = (int) sa;
+                        double fa = sa - ia;
                         for (int c = 0; c < 3; c++) {
-                            double sc = Math.sqrt(sig[c] * sig[c] + s2 * fanSd * fanSd);
-                            double lf = Math.log(sc / sigMin) / Math.log(STEP);
-                            int l = Math.max(0, Math.min(levels - 2, (int) lf));
+                            double lf = at[3 * ia + c] + (at[3 * ia + 3 + c] - at[3 * ia + c]) * fa;
+                            int l = Math.min(levels - 2, (int) lf);
                             double fl = Math.max(0, Math.min(1, lf - l));
-                            double val = (1 - fl) * sample(prof[3 * l + c], x + off[l]) + fl * sample(prof[3 * l + 3 + c], x + off[l + 1]);
+                            double val = (1 - fl) * sample(prof[3 * l + c], x / bin[l] - 0.5 + off[l]) + fl * sample(prof[3 * l + 3 + c], x / bin[l + 1] - 0.5 + off[l + 1]);
                             g[c] = val / BIN * K[c] / (s2 + r0[c] * r0[c]);
                         }
                         if (g[0] + g[1] + g[2] < FLOOR) continue;

@@ -296,15 +296,15 @@ final class Atmosphere {
     }
 
     /** Where radius r falls in the table: its two rows, the weight between them, and their horizons. */
-    private record Radial(int i0, double fy, double mh0, double mh1) { }
+    record Radial(int i0, double fy, double mh0, double mh1) { }
 
-    private Radial radial(double r) {
+    Radial radial(double r) {
         double y = Math.sqrt(Math.max(0, Math.min(1, (r - 1) / top))) * (NR - 1);
         int i0 = Math.min((int) y, NR - 2);
         return new Radial(i0, y - i0, horizonMu(radiusNode(i0)), horizonMu(radiusNode(i0 + 1)));
     }
 
-    private void column(Radial q, double mu, double[] out) {
+    void column(Radial q, double mu, double[] out) {
         int S = sp.length;
         double xa = Math.sqrt(Math.max(0, Math.min(1, (mu - q.mh0) / (1 - q.mh0)))) * (NMU - 1);
         double xb = Math.sqrt(Math.max(0, Math.min(1, (mu - q.mh1) / (1 - q.mh1)))) * (NMU - 1);

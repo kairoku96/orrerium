@@ -407,21 +407,99 @@ final class GroundSky {
         @Override protected boolean removeEldestEntry(Map.Entry<Integer, float[]> e) { return size() > 512; }
     };
 
+    /**
+     * What {@link #ray} finds along a row of the table before it knows the source: rays at one altitude
+     * climb through the same air whatever their azimuth. For each step: its place and length, the species'
+     * profile, the light's way back to the eye, the horizon there and its rows in the tables.
+     */
+    private final class Row {
+        static final int N = 40;
+        final double[] t = new double[N], r = new double[N], horizon = new double[N], fy = new double[N],
+                up = new double[N], down = new double[N];       // the source's cosines from which it is all up, or down
+        final double[][] prof = new double[N][S], back = new double[N][3], glow = new double[N][3];
+        final int[] i0 = new int[N];
+        final Atmosphere.Radial[] at = new Atmosphere.Radial[N];
+        final double ca, sa;
+
+        Row(double alt) {
+            ca = Math.cos(alt); sa = Math.sin(alt);
+            double mu = Math.max(0, sa), tMax = -mu + Math.sqrt(mu * mu - 1 + rt * rt);
+            double[] od = new double[3];
+            for (int i = 0; i < N; i++) {
+                double u0 = i / (double) N, u1 = (i + 1) / (double) N, um = (i + 0.5) / N;
+                double dt = tMax * (u1 * u1 - u0 * u0), y = t[i] = tMax * um * um;
+                r[i] = Math.sqrt(y * ca * (y * ca) + (1 + y * sa) * (1 + y * sa));
+                double h = r[i] - 1;
+                step(h, dt, prof[i], od, back[i]);
+                horizon[i] = Math.asin(Atmosphere.horizonMu(r[i]));
+                up[i] = Math.sin(horizon[i] + SUN_ALPHA) + 1e-9;
+                down[i] = Math.sin(horizon[i] - SUN_ALPHA) - 1e-9;
+                at[i] = a.radial(r[i]);
+                double q = Math.sqrt(Math.max(0, Math.min(1, h / a.top))) * (PSI_H - 1);
+                i0[i] = Math.min((int) q, PSI_H - 2);
+                fy[i] = q - i0[i];
+                for (int c = 0; c < 3; c++) {
+                    back[i][c] *= dt;
+                    for (int s = 0; s < S; s++) glow[i][c] += scat[s][c] * prof[i][s];
+                    glow[i][c] *= back[i][c];
+                }
+            }
+        }
+
+        /** {@link #ray} at azimuth {@code az} from a source at altitude (sine, cosine) {@code ss}, {@code cs}, with no eclipse. */
+        void light(double az, double ss, double cs, float[] out, int o) {
+            double toward = Math.cos(az) * ca * cs;
+            double[] coef = coefficients(toward + sa * ss), col = new double[S];
+            double l0 = 0, l1 = 0, l2 = 0;
+            for (int i = 0; i < N; i++) {
+                double mus = (t[i] * toward + (1 + t[i] * sa) * ss) / r[i];
+                double vis = mus >= up[i] ? 1 : mus <= down[i] ? 0 : Atmosphere.sunVisibleAbove(horizon[i], mus, SUN_ALPHA);
+                double[] p = prof[i], b = back[i], g = glow[i];
+                if (vis > 0) {
+                    a.column(at[i], mus, col);
+                    double j0 = 0, j1 = 0, j2 = 0, o0 = 0, o1 = 0, o2 = 0;
+                    for (int s = 0; s < S; s++) {
+                        j0 += coef[s * 3] * p[s]; j1 += coef[s * 3 + 1] * p[s]; j2 += coef[s * 3 + 2] * p[s];
+                        o0 += ext[s][0] * col[s]; o1 += ext[s][1] * col[s]; o2 += ext[s][2] * col[s];
+                    }
+                    l0 += vis * j0 * Math.exp(-o0) * b[0];
+                    l1 += vis * j1 * Math.exp(-o1) * b[1];
+                    l2 += vis * j2 * Math.exp(-o2) * b[2];
+                }
+                double x = (Math.max(PSI_MU_MIN, Math.min(1, mus)) - PSI_MU_MIN) / (1 - PSI_MU_MIN) * (PSI_MU - 1);
+                int k0 = Math.min((int) x, PSI_MU - 2), k = (i0[i] * PSI_MU + k0) * 3, m = k + PSI_MU * 3;
+                double fx = x - k0, f = fy[i];
+                l0 += g[0] * ((psi[k] + (psi[k + 3] - psi[k]) * fx) * (1 - f) + (psi[m] + (psi[m + 3] - psi[m]) * fx) * f);
+                l1 += g[1] * ((psi[k + 1] + (psi[k + 4] - psi[k + 1]) * fx) * (1 - f) + (psi[m + 1] + (psi[m + 4] - psi[m + 1]) * fx) * f);
+                l2 += g[2] * ((psi[k + 2] + (psi[k + 5] - psi[k + 2]) * fx) * (1 - f) + (psi[m + 2] + (psi[m + 5] - psi[m + 2]) * fx) * f);
+            }
+            out[o] = (float) l0; out[o + 1] = (float) l1; out[o + 2] = (float) l2;
+        }
+    }
+
+    private Row[] rows;
+
+    private synchronized Row[] rows() {
+        if (rows == null) {
+            Row[] q = new Row[ALT_N];
+            for (int j = 0; j < ALT_N; j++) q[j] = new Row(altAt(j));
+            rows = q;
+        }
+        return rows;
+    }
+
     /** The sky lit by a unit source at altitude node {@code k} (azimuth 0): [alt row][Δaz column][channel]. */
-    private float[] node(int k) {
+    float[] node(int k) {
         synchronized (tables) {
             float[] t = tables.get(k);
             if (t != null) return t;
         }
         double alt = Math.toRadians(SRC_MIN + k * SRC_STEP);
-        double[] src = {0, Math.cos(alt), Math.sin(alt)};
+        double ss = Math.sin(alt), cs = Math.cos(alt);
         float[] t = new float[ALT_N * DAZ_N * 3];
-        IntStream.range(0, ALT_N * DAZ_N).parallel().forEach(cell -> {
-            int j = cell / DAZ_N, i = cell % DAZ_N;
-            double va = altAt(j), az = Math.PI * i / (DAZ_N - 1);
-            double[] v = {Math.sin(az) * Math.cos(va), Math.cos(az) * Math.cos(va), Math.sin(va)}, out = new double[3];
-            ray(v, src, null, out, null);
-            for (int c = 0; c < 3; c++) t[cell * 3 + c] = (float) out[c];
+        Row[] rows = rows();
+        IntStream.range(0, ALT_N).parallel().forEach(j -> {
+            for (int i = 0; i < DAZ_N; i++) rows[j].light(Math.PI * i / (DAZ_N - 1), ss, cs, t, (j * DAZ_N + i) * 3);
         });
         synchronized (tables) { tables.put(k, t); }
         return t;
@@ -439,10 +517,12 @@ final class GroundSky {
         double f = x - k;
         float[] t0 = node(k), t1 = node(k + 1);
         float[] t = new float[t0.length];
-        for (int i = 0; i < t.length; i++) {
-            double v0 = Math.max(t0[i], 1e-30), v1 = Math.max(t1[i], 1e-30);
-            t[i] = (float) (v0 * Math.pow(v1 / v0, f));
-        }
+        IntStream.range(0, ALT_N).parallel().forEach(j -> {
+            for (int i = j * DAZ_N * 3, end = i + DAZ_N * 3; i < end; i++) {
+                double v0 = Math.max(t0[i], 1e-30), v1 = Math.max(t1[i], 1e-30);
+                t[i] = (float) (v0 * Math.pow(v1 / v0, f));
+            }
+        });
         return t;
     }
 

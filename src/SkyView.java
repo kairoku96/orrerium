@@ -374,15 +374,17 @@ final class SkyView {
             gsky = GroundSky.earth(airDensity).sky(sd, sunIrr, md, moonIrr, ecl ? e : null, showAtmosphere);
             int n = GroundSky.ALT_N * GroundSky.AZ_N;
             if (limGrid == null) limGrid = new float[n];
-            double[] c = new double[3];
             limRef = GroundSky.limitingMagnitude(Math.max(gsky.hemisphere, SPACE_SKY));
+            float[] rad = gsky.rad, lim = limGrid;
+            java.util.stream.IntStream.range(0, GroundSky.ALT_N).parallel().forEach(j -> {
+                double[] c = new double[3];
+                for (int k = j * GroundSky.AZ_N, end = k + GroundSky.AZ_N; k < end; k++) {
+                    for (int ch = 0; ch < 3; ch++) c[ch] = rad[3 * k + ch];
+                    lim[k] = (float) (GroundSky.limitingMagnitude(Math.max(GroundSky.lum(c), SPACE_SKY)) - limRef);
+                }
+            });
             double lo = 0, hi = 0;
-            for (int k = 0; k < n; k++) {
-                for (int ch = 0; ch < 3; ch++) c[ch] = gsky.rad[3 * k + ch];
-                double d = GroundSky.limitingMagnitude(Math.max(GroundSky.lum(c), SPACE_SKY)) - limRef;
-                limGrid[k] = (float) d;
-                lo = Math.min(lo, d); hi = Math.max(hi, d);
-            }
+            for (float d : lim) { lo = Math.min(lo, d); hi = Math.max(hi, d); }
             limDeltaMin = lo; limDeltaMax = hi;
             skyExposure = GroundSky.exposure(Math.max(gsky.hemisphere, SPACE_SKY));
         }
@@ -499,13 +501,14 @@ final class SkyView {
         makeSkyBackground(t);
         setupProjection(w, h);
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        if (bg != null) bgScaled.draw(g2, bg, bgDrawn);
         StarCatalog cat = StarCatalog.get();
         double darkness = clamp01((-sunAltDeg - 4) / 10);             // 0 by day, 1 once properly dark
+        boolean lined = cat != null && showConstLines && bg != null && drawLined(g2, cat, darkness);
+        if (bg != null && !lined) bgScaled.draw(g2, bg, bgDrawn);
         if (showAltAzGrid) drawAltAzGrid(g2);
         if (showEqGrid) drawEquatorialGrid(g2);
         if (showEcliptic) drawEcliptic(g2);
-        if (cat != null && showConstLines) drawConstellationLines(g2, cat, darkness);
+        if (cat != null && showConstLines && !lined) drawConstellationLines(g2, cat, darkness);
         if (cat != null) drawStars(g2, cat, t);
         if (cat != null && showConstNames) drawConstellationNames(g2, cat, darkness);
         drawSolarSystem(g2);
@@ -681,6 +684,44 @@ final class SkyView {
         private static final int BANDS = 16, MIXED = 0, EMPTY = 1, SOLID = 2;
         private final int[] holds = new int[BANDS], solid = new int[BANDS];
 
+        /**
+         * Rows [top, end) of the ground's layer, which is one opaque colour or nothing in each cell:
+         * the colour by the share of it between the cells' centres, as scaling the picture would give.
+         */
+        private void edge(BufferedImage src, int top, int end, int dw, double ax, double ay, double fx, double fy) {
+            int bw = src.getWidth(), bh = src.getHeight();
+            int[] in = ((java.awt.image.DataBufferInt) src.getRaster().getDataBuffer()).getData();
+            int[] out = ((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData();
+            double cw = W * ax / bw, ch = Hh * ay / bh;                // a cell on the screen
+            int c = 0;
+            for (int i = 0; c == 0 && i < in.length; i++) c = in[i];
+            int[] over = new int[256];                                 // the colour at each share, premultiplied
+            for (int a = 1; a < 256; a++)
+                over[a] = a << 24 | ((c >> 16 & 255) * a + 127) / 255 << 16 | ((c >> 8 & 255) * a + 127) / 255 << 8 | ((c & 255) * a + 127) / 255;
+            for (int y = top; y < end; y++) {
+                double v = Math.max(0, Math.min(bh - 1, (y + 0.5 - fy) / ch - 0.5));
+                int j = Math.min(bh - 1, (int) v), r0 = j * bw, r1 = Math.min(bh - 1, j + 1) * bw;
+                double g = v - j;
+                double left = share(in, r0, r1, 0, g);
+                int x = 0;
+                for (int i = 0; i < bw && x < dw; i++) {               // from cell i's centre to the next's
+                    double right = share(in, r0, r1, Math.min(bw - 1, i + 1), g);
+                    double from = fx + (i + 0.5) * cw;
+                    int to = i == bw - 1 ? dw : Math.min(dw, (int) Math.ceil(from + cw - 0.5));
+                    if (left == right) {
+                        java.util.Arrays.fill(out, y * dw + x, y * dw + Math.max(x, to), over[(int) (255 * left + 0.5)]);
+                        x = Math.max(x, to);
+                    } else for (; x < to; x++)
+                        out[y * dw + x] = over[(int) (255 * (left + (right - left) * Math.max(0, Math.min(1, (x + 0.5 - from) / cw))) + 0.5)];
+                    left = right;
+                }
+            }
+        }
+
+        private static double share(int[] in, int r0, int r1, int i, double g) {
+            return (in[r0 + i] != 0 ? 1 - g : 0) + (in[r1 + i] != 0 ? g : 0);
+        }
+
         /** What rows [y0, y1) of {@code src} hold (a layer with alpha; others count as mixed). */
         private static int holds(BufferedImage src, int y0, int y1) {
             if (src.getType() != BufferedImage.TYPE_INT_ARGB) return MIXED;
@@ -703,8 +744,29 @@ final class SkyView {
                 if (old != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, old);
                 return;
             }
+            fit(at, src, v);
+            int dw = img.getWidth(), dh = img.getHeight();
+            g2.setTransform(java.awt.geom.AffineTransform.getTranslateInstance(0, 0));
+            for (int b = 0; b < BANDS; ) {                          // each run of bands that hold the same
+                int from = b;
+                while (b < BANDS && holds[b] == holds[from] && (holds[b] != SOLID || solid[b] == solid[from])) b++;
+                int top = dh * from / BANDS, end = dh * b / BANDS;
+                if (end <= top || holds[from] == EMPTY) continue;
+                if (holds[from] == SOLID) {                          // (far quicker than laying a picture on)
+                    g2.setColor(new Color(solid[from]));
+                    g2.fillRect(x0, y0 + top, dw, end - top);
+                } else g2.drawImage(img, x0, y0 + top, x0 + dw, y0 + end, 0, top, dw, end, null);
+            }
+            g2.setTransform(at);
+        }
+
+        int x0, y0;                                            // where the scaled picture goes on the screen
+
+        /** {@code src} scaled for transform {@code at} (a plain scale and shift): a new version {@code v} is made afresh. */
+        BufferedImage fit(java.awt.geom.AffineTransform at, BufferedImage src, int v) {
+            double ax = at.getScaleX(), ay = at.getScaleY(), tx = at.getTranslateX(), ty = at.getTranslateY();
             // The screen pixels it can cover (the window can start part-way into one); those it doesn't stay clear.
-            int x0 = (int) Math.ceil(tx - 0.5), y0 = (int) Math.ceil(ty - 0.5);
+            x0 = (int) Math.ceil(tx - 0.5); y0 = (int) Math.ceil(ty - 0.5);
             int dw = Math.max(1, (int) Math.floor(tx + W * ax + 0.5) - x0), dh = Math.max(1, (int) Math.floor(ty + Hh * ay + 0.5) - y0);
             double fx = tx - x0, fy = ty - y0;
             if (img == null || img.getWidth() != dw || img.getHeight() != dh || version != v
@@ -728,6 +790,7 @@ final class SkyView {
                     holds[b] = holds(src, s0, s1);
                     if (holds[b] == EMPTY) return;
                     if (holds[b] == SOLID) { solid[b] = src.getRGB(0, s0); return; }
+                    if (!opaque) { edge(src, top, end, dw, ax, ay, fx, fy); return; }
                     Graphics2D g = img.createGraphics();
                     g.clipRect(0, top, dw, end - top);
                     g.setComposite(java.awt.AlphaComposite.Clear);
@@ -740,18 +803,7 @@ final class SkyView {
                     g.dispose();
                 });
             }
-            g2.setTransform(java.awt.geom.AffineTransform.getTranslateInstance(0, 0));
-            for (int b = 0; b < BANDS; ) {                          // each run of bands that hold the same
-                int from = b;
-                while (b < BANDS && holds[b] == holds[from] && (holds[b] != SOLID || solid[b] == solid[from])) b++;
-                int top = dh * from / BANDS, end = dh * b / BANDS;
-                if (end <= top || holds[from] == EMPTY) continue;
-                if (holds[from] == SOLID) {                          // (far quicker than laying a picture on)
-                    g2.setColor(new Color(solid[from]));
-                    g2.fillRect(x0, y0 + top, dw, end - top);
-                } else g2.drawImage(img, x0, y0 + top, x0 + dw, y0 + end, 0, top, dw, end, null);
-            }
-            g2.setTransform(at);
+            return img;
         }
     }
 
@@ -968,18 +1020,51 @@ final class SkyView {
         }
     }
 
+    private final ThinLine thinLine = new ThinLine();
+    private BufferedImage lines;            // the sky with the figures on it
+
+    /** Draw the sky with the constellations' lines on it, all at once: Java2D takes several times as long over the lines. */
+    private boolean drawLined(Graphics2D g2, StarCatalog cat, double darkness) {
+        java.awt.geom.AffineTransform at = g2.getTransform();
+        if (at.getShearX() != 0 || at.getShearY() != 0 || !(at.getScaleX() > 0) || !(at.getScaleY() > 0)) return false;
+        BufferedImage sky = bg;
+        int x = (int) at.getTranslateX(), y = (int) at.getTranslateY();
+        if (at.getScaleX() != 1 || at.getScaleY() != 1 || bg.getWidth() != W) {
+            sky = bgScaled.fit(at, bg, bgDrawn);
+            x = bgScaled.x0; y = bgScaled.y0;
+        } else if (x != at.getTranslateX() || y != at.getTranslateY()) return false;
+        int w = sky.getWidth(), h = sky.getHeight();
+        if (lines == null || lines.getWidth() != w || lines.getHeight() != h) lines = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        int[] px = ((java.awt.image.DataBufferInt) lines.getRaster().getDataBuffer()).getData();
+        System.arraycopy(((java.awt.image.DataBufferInt) sky.getRaster().getDataBuffer()).getData(), 0, px, 0, w * h);
+        Path2D.Double all = new Path2D.Double();
+        for (StarCatalog.Figure fig : cat.figures) figure(fig, all);
+        java.awt.geom.AffineTransform place = java.awt.geom.AffineTransform.getTranslateInstance(-x, -y);
+        place.concatenate(at);
+        thinLine.draw(px, w, new Rectangle(0, 0, w, h), all.getPathIterator(place), 1, 1, Math.sqrt(at.getScaleX() * at.getScaleY()), lineColour(darkness).getRGB());
+        g2.setTransform(new java.awt.geom.AffineTransform());
+        g2.drawImage(lines, x, y, null);
+        g2.setTransform(at);
+        return true;
+    }
+
+    private static Color lineColour(double darkness) { return new Color(110, 150, 220, (int) (12 + 88 * darkness)); }
+
+    private void figure(StarCatalog.Figure fig, Path2D.Double p) {
+        boolean pen = false;
+        for (double[] d : fig.points()) {
+            double[] s = project(eclToEnuApparent(d));
+            if (s == null) { pen = false; continue; }
+            if (!pen) { p.moveTo(s[0], s[1]); pen = true; } else p.lineTo(s[0], s[1]);
+        }
+    }
+
     private void drawConstellationLines(Graphics2D g2, StarCatalog cat, double darkness) {
         g2.setStroke(new BasicStroke(1f));
-        g2.setColor(new Color(110, 150, 220, (int) (12 + 88 * darkness)));
+        g2.setColor(lineColour(darkness));
         for (StarCatalog.Figure fig : cat.figures) {
             Path2D.Double p = new Path2D.Double();
-            boolean pen = false;
-            for (double[] d : fig.points()) {
-                double[] v = eclToEnuApparent(d);
-                double[] s = project(v);
-                if (s == null) { pen = false; continue; }
-                if (!pen) { p.moveTo(s[0], s[1]); pen = true; } else p.lineTo(s[0], s[1]);
-            }
+            figure(fig, p);
             Rectangle2D b = p.getBounds2D();                 // (one that is out of view costs as much to draw)
             if (b.getMaxX() > -4 && b.getMaxY() > -4 && b.getMinX() < W + 4 && b.getMinY() < Hh + 4) g2.draw(p);
         }

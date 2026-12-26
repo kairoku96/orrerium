@@ -31,7 +31,8 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Scrolling in on Earth now simply brings you closer, as with any other planet; it no longer switches to a street map. The globe that shows a solar eclipse's path is still there.
 - The 3-D view's stars, Milky Way and orbit lines are drawn faster, which makes it much smoother on slower computers.
 - Stand on the Moon opens in about half the time: the shadows start out rough and sharpen shortly after.
-- Looking around in Sky from Earth is faster again, most of all at night on slower computers.
+- Looking around in Sky from Earth is faster again, most of all at night, with the clock running, on slower computers.
+- Scenes with the Sun glaring past the edge of a planet or moon, such as the Earthrise film, stutter less on slower computers.
 - An update whose download is interrupted goes on from where it stopped, and the portable Windows version downloads only the files that changed.
 
 ### Fixed
