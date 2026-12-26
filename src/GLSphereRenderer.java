@@ -342,6 +342,48 @@ final class GLSphereRenderer implements GLEventListener {
         return frameOk;
     }
 
+    // --- the sky ------------------------------------------------------------------------------
+
+    private SkyGpu sky;
+    private boolean skyFailed, skyWorked;    // failed: this GPU can't draw it, and the CPU does
+    private java.util.function.Consumer<GL2> skyWork;
+
+    /**
+     * Draw the sky ({@link SkyGpu#picture}) while the caller goes on; {@link #takeSky} fetches it.
+     * False if this GPU can't, and the sky is the caller's to draw.
+     */
+    boolean sky(SkyGpu.Shot s, double years, SkyGpu.Away away) {
+        return skyWork(gl -> {
+            if (sky == null) sky = new SkyGpu(gl);
+            sky.picture(gl, s, years, away);
+            gl.glFlush();
+        });
+    }
+
+    /** Wait for the picture {@link #sky} set off and copy it into {@code out} (packed RGB); false if it failed. */
+    boolean takeSky(int[] out) {
+        boolean ok = skyWork(gl -> sky.take(gl, out));
+        skyWorked |= ok;
+        return ok;
+    }
+
+    /** Whether the sky failed after it had worked: the context is lost, as when the computer sleeps, and a new renderer is needed. */
+    boolean skyLost() { return skyFailed && skyWorked; }
+
+    private boolean skyWork(java.util.function.Consumer<GL2> work) {
+        if (skyFailed || !isAvailable()) return false;
+        skyWork = work;
+        try {
+            drawable.display();
+        } catch (Throwable t) {                  // (a lost context: the bodies, drawn next, find out for themselves)
+            skyFailed = true;
+            System.err.println("The sky is drawn on the CPU: " + t);
+        } finally {
+            skyWork = null;
+        }
+        return !skyFailed;
+    }
+
     // --- GLEventListener --------------------------------------------------------------------
 
     @Override public void init(GLAutoDrawable d) {
@@ -414,6 +456,24 @@ final class GLSphereRenderer implements GLEventListener {
 
     /** Hand over what is recorded ({@link #kick}, {@link #submit}), or take the frame back ({@link #end}). */
     @Override public void display(GLAutoDrawable d) {
+        if (skyWork != null) {
+            GL2 gl = d.getGL().getGL2();
+            while (gl.glGetError() != 0) { }
+            try {
+                skyWork.accept(gl);
+            } catch (RuntimeException e) {
+                skyFailed = true;
+                System.err.println("The sky is drawn on the CPU: " + e.getMessage());
+            } finally {
+                gl.glUseProgram(0);
+                gl.glDisable(GL.GL_BLEND);
+                gl.glActiveTexture(GL.GL_TEXTURE0);
+                gl.glBindBuffer(GL.GL_ARRAY_BUFFER, 0);
+                gl.glBindBuffer(GL2.GL_PIXEL_PACK_BUFFER, 0);
+                gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, gl.getDefaultDrawFramebuffer());
+            }
+            return;
+        }
         if (compose != null) { takeFrame(d.getGL().getGL2()); return; }
         if (sphereProg == null || readRects.isEmpty() && !kicking) return;   // realization pass, no frame recorded
         GL2 gl = d.getGL().getGL2();

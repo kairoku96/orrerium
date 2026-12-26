@@ -65,6 +65,7 @@ final class AppWindow {
             if (t.key() != null) s.put(t.key(), t.key().equals(GPU_KEY) ? panel.gpuSpheres : t.get().getAsBoolean());
         }
         s.put("ui.size", panel.uiSize.name());
+        s.put("view.detail", panel.detail.level().name());
         if (panel.lessonStudio != null) s.put("lessons.course", panel.lessonStudio.courseCode());
         s.put("time.scale", panel.timeScale);
         Rectangle r = frame.getRootPane().getClientProperty(NORMAL_BOUNDS) instanceof Rectangle nb ? nb : frame.getBounds();
@@ -539,8 +540,24 @@ final class AppWindow {
                 () -> panel.showIceLines, v -> panel.showIceLines = v));
         viewMenu.add(beltsMenu);
 
-        // UI Size submenu
+        // Detail submenu
         viewMenu.addSeparator();
+        JMenu detailMenu = new JMenu("Detail while moving");
+        ButtonGroup detailGroup = new ButtonGroup();
+        try {
+            panel.detail.set(Detail.Level.valueOf(settings.get("view.detail", panel.detail.level().name())));
+        } catch (IllegalArgumentException ignored) { }
+        for (Detail.Level level : Detail.Level.values()) {
+            SolarSystemSimulation.StayOpenRadioButtonMenuItem item =
+                    new SolarSystemSimulation.StayOpenRadioButtonMenuItem(level.label, panel.detail.level() == level);
+            item.setToolTipText(level.about + (level == Detail.Level.HIGH ? "" : ". A view at rest is always drawn in full."));
+            item.addActionListener(_ -> { panel.detail.set(level); panel.repaint(); });
+            detailGroup.add(item);
+            detailMenu.add(item);
+        }
+        viewMenu.add(detailMenu);
+
+        // UI Size submenu
         JMenu uiSizeMenu = new JMenu("UI Size");
         ButtonGroup uiSizeGroup = new ButtonGroup();
         try {

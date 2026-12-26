@@ -41,6 +41,8 @@ final class SkyView {
 
     /** What the planetarium needs from the simulation. */
     interface Host {
+        /** The share of the pixels, each way, that a changing picture is to be drawn with now (see {@link Detail}). */
+        default double detailScale() { return 1; }
         double simTimeSec();
         void repaint();
         Component component();
@@ -482,14 +484,20 @@ final class SkyView {
 
     // ---------------------------------------------------------------- painting
 
+    /** A hash of where the view looks. */
+    long lookingAt() { return java.util.Objects.hash(viewAz, viewAlt, fovDeg, latDeg, lonDeg); }
+
     void paint(Graphics2D g2, int w, int h) {
         double t = host.simTimeSec();
         computeFrame(t);
         if (darkAdaptTau > 0) limitMag = withOptics(adaptLimit(skyLimit(), t));
         else adaptedLimit = Double.NaN;
+        double fine = host.detailScale();
+        setupProjection(Math.max(1, (int) Math.round(w * fine)), Math.max(1, (int) Math.round(h * fine)));
+        makeSkyBackground(t);
         setupProjection(w, h);
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        drawSkyBackground(g2, t);
+        if (bg != null) bgScaled.draw(g2, bg, bgDrawn);
         StarCatalog cat = StarCatalog.get();
         double darkness = clamp01((-sunAltDeg - 4) / 10);             // 0 by day, 1 once properly dark
         if (showAltAzGrid) drawAltAzGrid(g2);
@@ -534,7 +542,7 @@ final class SkyView {
      * dims it toward the horizon by the same extinction as the stars. Without the sky files it
      * falls back to the Milky Way's outline map.
      */
-    private void drawSkyBackground(Graphics2D g2, double t) {
+    private void makeSkyBackground(double t) {
         if (W <= 0 || Hh <= 0) return;
         int bw = Math.max(1, W / 4), bh = Math.max(1, Hh / 4);
         double cw = W / (double) bw, ch = Hh / (double) bh;          // cell size (px)
@@ -615,7 +623,6 @@ final class SkyView {
             bgDrawn++;
             groundSeen = java.util.Arrays.stream(gpx).anyMatch(p -> p != 0);
         }
-        bgScaled.draw(g2, bg, bgDrawn);                       // on a HiDPI screen it is scaled up
     }
 
     private final Scaled bgScaled = new Scaled(), groundScaled = new Scaled();
@@ -658,10 +665,16 @@ final class SkyView {
             double fx = tx - x0, fy = ty - y0;
             if (img == null || img.getWidth() != dw || img.getHeight() != dh || version != v
                     || sx != ax || sy != ay || ox != fx || oy != fy) {
-                if (img == null || img.getWidth() != dw || img.getHeight() != dh) img = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_ARGB_PRE);
+                boolean opaque = src.getType() == BufferedImage.TYPE_INT_RGB;
+                if (img == null || img.getWidth() != dw || img.getHeight() != dh)
+                    img = new BufferedImage(dw, dh, opaque ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB_PRE);
                 version = v; sx = ax; sy = ay; ox = fx; oy = fy;
                 double toSrc = src.getHeight() / (Hh * ay);
-                java.util.stream.IntStream.range(0, BANDS).parallel().forEach(b -> {
+                if (opaque && fx == 0 && fy == 0) {
+                    Detail.enlarge(((java.awt.image.DataBufferInt) src.getRaster().getDataBuffer()).getData(), src.getWidth(), src.getHeight(),
+                            ((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData(), dw, dh);
+                    java.util.Arrays.fill(holds, MIXED);
+                } else java.util.stream.IntStream.range(0, BANDS).parallel().forEach(b -> {
                     int top = dh * b / BANDS, end = dh * (b + 1) / BANDS;
                     holds[b] = EMPTY;
                     if (end <= top) return;

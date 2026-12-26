@@ -1115,6 +1115,7 @@ public class SolarSystemSimulation extends JPanel
     SkyView skyView() {
         if (skyView == null) {
             skyView = new SkyView(new SkyView.Host() {
+                public double detailScale() { return SolarSystemSimulation.this.detailScale(); }
                 public double simTimeSec() { return simTimeSec; }
                 public void repaint() { SolarSystemSimulation.this.repaint(); }
                 public Component component() { return SolarSystemSimulation.this; }
@@ -1154,6 +1155,7 @@ public class SolarSystemSimulation extends JPanel
                 public void repaint() { SolarSystemSimulation.this.repaint(); }
                 public Component component() { return SolarSystemSimulation.this; }
                 public MoonSky.EarthPainter earthPainter() { return earth; }
+                public double detailScale() { return SolarSystemSimulation.this.detailScale(); }
             });
         }
         moonOldScale = timeScale;
@@ -1385,7 +1387,7 @@ public class SolarSystemSimulation extends JPanel
                 if (pen) path.lineTo(sx, sy); else path.moveTo(sx, sy);
                 pen = true;
             }
-            g2.draw(path);
+            drawOrbitLine(g2, path);
         }
     }
 
@@ -2337,6 +2339,23 @@ public class SolarSystemSimulation extends JPanel
     /** Start metering a new frame: the next paint clears the sums before it adds its light. */
     private void nextMeterFrame() { meterFrame++; }
 
+    /** How finely the views are drawn while they change: the user's choice, or by the time frames take. */
+    final Detail detail = new Detail();
+    private long paintNanos;                       // spent painting since the last tick
+    /** Only a window on a screen is drawn coarsely; pictures made for anything else are always in full ({@code -Dsss.quality} forces a level). */
+    private static final String FORCED_DETAIL = System.getProperty("sss.quality");
+
+    /** At each tick, before its paint: what the last one took, and whether the picture is changing. */
+    private void nextDetail(boolean moved) {
+        if (FORCED_DETAIL != null && detail.level() != Detail.Level.valueOf(FORCED_DETAIL)) detail.set(Detail.Level.valueOf(FORCED_DETAIL));
+        detail.frame(System.nanoTime(), paintNanos / 1e6, moved);
+        paintNanos = 0;
+    }
+
+    /** The share of the screen's pixels (each way) to draw a changing view with now. */
+    double detailScale() { return FORCED_DETAIL != null || isShowing() ? detail.scale() : 1; }
+
+
     /** Add one block of pixels' light sums to the frame's meter (any thread). */
     void addMeter(double sumL, double sumL2, double sumL3) {
         synchronized (meterSums) { meterSums[0] += sumL; meterSums[1] += sumL2; meterSums[2] += sumL3; }
@@ -2364,6 +2383,8 @@ public class SolarSystemSimulation extends JPanel
 
     /** The GPU frame being recorded while the 3-D view paints, or null when bodies draw directly. */
     private GpuFrame gpuFrame;
+    /** The screen, while the CPU draws the scene coarsely into {@link #gpuCanvas} (see {@link #detail}); else null. */
+    private Graphics2D cpuFrame;
     /** A GPU frame's canvas: the sky, then the bodies and the overlay blended in (device pixels). */
     private BufferedImage gpuCanvas;
     /** A GPU frame's overlay: everything painted after the sky (device pixels, premultiplied). */
@@ -2390,18 +2411,27 @@ public class SolarSystemSimulation extends JPanel
     private Graphics2D beginGpuFrame(Graphics2D screen) {
         gpuFrame = null;
         gpuSky = null;
-        if (!gpuSpheres) return screen;
-        GLSphereRenderer r = gpuRenderer();
-        if (r == null || !r.isAvailable()) return screen;
+        cpuFrame = null;
+        GLSphereRenderer r = gpuSpheres ? gpuRenderer() : null;
+        if (r != null && r.skyLost()) {              // there may be no body in view to find it out
+            loseGpu("the sky could not be drawn");
+            r = gpuRenderer();
+        }
+        if (r != null && !r.isAvailable()) r = null;
+        if (r == null && detailScale() == 1) return screen;
         AffineTransform at = screen.getTransform();
         if (at.getShearX() != 0 || at.getShearY() != 0 || at.getScaleX() <= 0 || at.getScaleY() <= 0) return screen;
-        double sx = at.getScaleX(), sy = at.getScaleY();
+        double fine = detailScale(), sx = at.getScaleX() * fine, sy = at.getScaleY() * fine;
         int dw = (int) Math.ceil(getWidth() * sx), dh = (int) Math.ceil(getHeight() * sy);
         if (dw < 1 || dh < 1) return screen;
         if (gpuCanvas == null || gpuCanvas.getWidth() != dw || gpuCanvas.getHeight() != dh) {
             gpuCanvas = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_RGB);
             gpuOverlay = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_ARGB_PRE);
             gpuOverlayClean = true;
+        }
+        if (r == null) {
+            cpuFrame = screen;
+            return layerGraphics(gpuCanvas, screen, sx, sy);
         }
         int[] ov = ((DataBufferInt) gpuOverlay.getRaster().getDataBuffer()).getData();
         if (!gpuOverlayClean) Arrays.fill(ov, 0);
@@ -2412,6 +2442,7 @@ public class SolarSystemSimulation extends JPanel
         r.begin(dw, dh);
         gpuFrame = new GpuFrame(screen, at, c, o,
                 ((DataBufferInt) gpuCanvas.getRaster().getDataBuffer()).getData(), ov, dw, dh, r);
+        startSky(sx, sy);
         return c;
     }
 
@@ -2427,7 +2458,13 @@ public class SolarSystemSimulation extends JPanel
         Graphics2D g = img.createGraphics();
         g.setRenderingHints(screen.getRenderingHints());
         g.scale(sx, sy);
-        g.setClip(screen.getClip());
+        Shape clip = screen.getClip();
+        if (clip != null && sx < screen.getTransform().getScaleX()) {      // coarse: enlarging it looks a pixel past the edge
+            Rectangle r = clip.getBounds();
+            r.grow(4, 4);
+            clip = r;
+        }
+        g.setClip(clip);
         g.setFont(screen.getFont());
         g.setPaint(screen.getPaint());
         g.setStroke(screen.getStroke());
@@ -2448,6 +2485,13 @@ public class SolarSystemSimulation extends JPanel
      */
     private Graphics2D endGpuFrame(Graphics2D g2) {
         GpuFrame f = gpuFrame;
+        if (cpuFrame != null) {
+            Graphics2D s = cpuFrame;
+            cpuFrame = null;
+            g2.dispose();
+            showCanvas(s, s.getTransform());
+            return s;
+        }
         if (f == null) return g2;
         // While the GPU draws the bodies, the sky under them and the Sun's glare over them are drawn here.
         GLSphereRenderer gl = f.gl();
@@ -2491,11 +2535,21 @@ public class SolarSystemSimulation extends JPanel
         if (metering && drawn) { double[] m = gl.meter(); addMeter(m[0], m[1], m[2]); }
         gpuOverlayClean = true;
         Graphics2D s = f.screen();
-        s.setTransform(new AffineTransform());
-        s.drawImage(gpuCanvas, (int) Math.round(f.at().getTranslateX()), (int) Math.round(f.at().getTranslateY()), null);
-        s.setTransform(f.at());
+        showCanvas(s, f.at());
         return s;
     }
+
+    /** The finished canvas onto the screen {@code s}, whose transform is {@code at}. */
+    private void showCanvas(Graphics2D s, AffineTransform at) {
+        BufferedImage whole = Detail.fit(gpuCanvas, (int) Math.ceil(getWidth() * at.getScaleX()), (int) Math.ceil(getHeight() * at.getScaleY()), enlarged);
+        if (whole != gpuCanvas) enlarged = whole;
+        s.setTransform(new AffineTransform());
+        s.drawImage(whole, (int) Math.round(at.getTranslateX()), (int) Math.round(at.getTranslateY()), null);
+        s.setTransform(at);
+    }
+
+    /** A picture drawn coarsely (see {@link #detail}), enlarged to w × h. */
+    private BufferedImage enlarged;
 
     /**
      * Premultiplied {@code src[si…]} "over" opaque {@code dst[di…]} for {@code n} pixels of a row;
@@ -3531,6 +3585,42 @@ public class SolarSystemSimulation extends JPanel
     private BufferedImage skyBackground;
     private String skyBackgroundKey = "";
 
+    /** A redraw of {@link #skyBackground}: its size and cache key, the view, and what the stars are seen with. */
+    private record SkyShot(String key, int w, int h, boolean black, SkyLight.View view, double scale, double px, double[] away, double body) { }
+    /** The sky the GPU is drawing for this frame (see {@link #startSky}), or null. */
+    private SkyShot skyComing;
+
+    /** The sky for a w × h view at scales (sx, sy): what decides whether the cached one still serves. */
+    private SkyShot skyShot(int w, int h, double sx, double sy, double f, StarCatalog cat) {
+        int dw = (int) Math.ceil(w * sx), dh = (int) Math.ceil(h * sy);
+        SkyLight sky = cat != null ? SkyLight.get() : null;
+        double[] away = flying && sky != null && StarSpace.get() != null ? flightSky(f) : null;   // where among the stars
+        SkyLight.View view = sky == null ? null : skyView(f * sx, dw / 2.0, dh / 2.0);
+        // A camera exposed for sunlit bodies sees no stars at all: that sky is black however it turns.
+        boolean black = skyCamera && sky != null && away == null && !showConstellations
+                && sky.black(dw, dh, view, SkyLight.S10 * viewExposure(), cat, simTimeSec / (365.25 * DAY));
+        String key = dw + "x" + dh + ":" + (float) sx + ":" + (float) sy + (black ? ":black" : cat == null ? ":plain"
+                : ":" + (float) viewYawRad + ":" + (float) viewPitchRad + ":" + (float) viewRollRad + ":" + (float) f + ":" + starEpochYears + ":" + showConstellations
+                  + (skyCamera ? ":camera" + (float) viewExposure() : ":eye" + (float) eyeAdapt())
+                  + (away == null ? "" : ":from" + Arrays.toString(away) + Arrays.toString(alienLeft)
+                          + (alien != null && alienNext < StarFlight.SYSTEM ? ":" + Math.round(2 * Math.log(bodyOverSky(f)) / Math.log(2)) : "")));
+        return new SkyShot(key, dw, dh, black, view, SkyLight.S10 * (skyCamera ? viewExposure() : Math.pow(2, SkyLight.EYE_EV) * eyeAdapt()),
+                Math.sqrt(sx * sy), away, away == null ? 0 : (float) bodyOverSky(f));
+    }
+
+    /** At the start of a GPU frame: if the sky has to be drawn anew, set the GPU to it while the scene is laid out. */
+    private void startSky(double sx, double sy) {
+        skyComing = null;
+        StarCatalog cat = showRealStars ? StarCatalog.get() : null;
+        if (cat == null || SkyLight.get() == null) return;
+        ensureStarDirections(cat);
+        SkyShot s = skyShot(getWidth(), getHeight(), sx, sy, skyFocalPx(), cat);
+        if (s.black || skyBackground != null && s.key.equals(skyBackgroundKey)) return;
+        double years = s.away == null ? simTimeSec / (365.25 * DAY) : starYears();
+        SkyGpu.Away away = s.away == null ? null : SkyLight.get().away(cat, years, StarSpace.get(), s.away, alien != null, s.body, alienLeft);
+        if (gpuFrame.gl().sky(SkyGpu.Shot.of(s.w, s.h, s.view, s.scale, !skyCamera, s.px), years, away)) skyComing = s;
+    }
+
     /** Paint the sky from the cache above (drawn with the very operations a frame would do). */
     private void drawBackground(Graphics2D g2, int w, int h, double f, StarCatalog cat) {
         if (w <= 0 || h <= 0) return;
@@ -3538,17 +3628,11 @@ public class SolarSystemSimulation extends JPanel
         AffineTransform at = g2.getTransform();
         boolean device = at.getShearX() == 0 && at.getShearY() == 0 && at.getScaleX() > 0 && at.getScaleY() > 0;
         double sx = device ? at.getScaleX() : 1, sy = device ? at.getScaleY() : 1;
-        int dw = (int) Math.ceil(w * sx), dh = (int) Math.ceil(h * sy);
         SkyLight sky = cat != null ? SkyLight.get() : null;
-        double[] away = flying && sky != null && StarSpace.get() != null ? flightSky(f) : null;   // where among the stars
-        // A camera exposed for sunlit bodies sees no stars at all: that sky is black however it turns.
-        boolean black = skyCamera && sky != null && away == null && !showConstellations
-                && sky.black(dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), SkyLight.S10 * viewExposure(), cat, simTimeSec / (365.25 * DAY));
-        String key = dw + "x" + dh + ":" + (float) sx + ":" + (float) sy + (black ? ":black" : cat == null ? ":plain"
-                : ":" + (float) viewYawRad + ":" + (float) viewPitchRad + ":" + (float) viewRollRad + ":" + (float) f + ":" + starEpochYears + ":" + showConstellations
-                  + (skyCamera ? ":camera" + (float) viewExposure() : ":eye" + (float) eyeAdapt())
-                  + (away == null ? "" : ":from" + Arrays.toString(away) + Arrays.toString(alienLeft)
-                          + (alien != null && alienNext < StarFlight.SYSTEM ? ":" + Math.round(2 * Math.log(bodyOverSky(f)) / Math.log(2)) : "")));
+        SkyShot s = skyShot(w, h, sx, sy, f, cat), coming = skyComing;
+        skyComing = null;
+        int dw = s.w, dh = s.h;
+        String key = s.key;
         if (skyBackground == null || !key.equals(skyBackgroundKey)) {
             if (skyBackground == null || skyBackground.getWidth() != dw || skyBackground.getHeight() != dh)
                 skyBackground = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_RGB);
@@ -3556,12 +3640,11 @@ public class SolarSystemSimulation extends JPanel
                 // The sky in linear light (SkyLight): seen by the dark-adapted eye, or (in a
                 // cinematic that asks for it) by the camera at the bodies' own exposure.
                 int[] px = ((java.awt.image.DataBufferInt) skyBackground.getRaster().getDataBuffer()).getData();
-                double scale = SkyLight.S10 * (skyCamera ? viewExposure() : Math.pow(2, SkyLight.EYE_EV) * eyeAdapt());
-                SkyLight.View view = skyView(f * sx, dw / 2.0, dh / 2.0);
-                if (black) Arrays.fill(px, 0);
-                else if (away != null) sky.draw(px, dw, dh, view, scale, !skyCamera, Math.sqrt(sx * sy),
-                        cat, starYears(), StarSpace.get(), away, alien != null, (float) bodyOverSky(f), alienLeft);
-                else sky.draw(px, dw, dh, view, scale, !skyCamera, Math.sqrt(sx * sy), cat, simTimeSec / (365.25 * DAY));
+                if (s.black) Arrays.fill(px, 0);
+                else if (coming != null && key.equals(coming.key) && gpuFrame != null && gpuFrame.gl().takeSky(px)) { }
+                else if (s.away != null) sky.draw(px, dw, dh, s.view, s.scale, !skyCamera, s.px,
+                        cat, starYears(), StarSpace.get(), s.away, alien != null, s.body, alienLeft);
+                else sky.draw(px, dw, dh, s.view, s.scale, !skyCamera, s.px, cat, simTimeSec / (365.25 * DAY));
             }
             Graphics2D bg = skyBackground.createGraphics();
             bg.setRenderingHints(g2.getRenderingHints());
@@ -3905,6 +3988,11 @@ public class SolarSystemSimulation extends JPanel
 
     @Override
     protected void paintComponent(Graphics g) {
+        long t0 = System.nanoTime();
+        try { paintView(g); } finally { paintNanos += System.nanoTime() - t0; }
+    }
+
+    private void paintView(Graphics g) {
         // The 3-D view's sky covers every pixel, so it needs no background under it.
         if (earthExplorerActive || skyViewActive) super.paintComponent(g);
         Graphics2D g2 = (Graphics2D) g;
@@ -4266,7 +4354,7 @@ public class SolarSystemSimulation extends JPanel
                     if (ring == null) continue;
                     g2.setColor(new Color(100, 150, 100, 80));  // Green-tinted for moon orbits
                     g2.setStroke(new BasicStroke(0.8f));
-                    g2.draw(ring.join());
+                    drawOrbitLine(g2, ring.join());
                 }
 
                 // Draw moon bodies (only when zoomed in)
@@ -4966,8 +5054,20 @@ public class SolarSystemSimulation extends JPanel
         if (path == null) return false;
         g2.setStroke(new BasicStroke(1f));
         g2.setColor(getOrbitColor(i));
-        g2.draw(path);
+        drawOrbitLine(g2, path);
         return true;
+    }
+
+    private final ThinLine thinLine = new ThinLine();
+
+    /** Draw an orbit (straight pieces) in the colour set, one unit wide: quickly into a GPU frame's overlay, else as Java2D does. */
+    private void drawOrbitLine(Graphics2D g2, Path2D.Double path) {
+        GpuFrame f = gpuFrame;
+        Shape clip = g2.getClip();
+        if (f == null || g2 != f.overlay() || clip != null && !(clip instanceof Rectangle2D)) { g2.draw(path); return; }
+        double sx = g2.getTransform().getScaleX(), sy = g2.getTransform().getScaleY();
+        Rectangle r = clip == null ? new Rectangle(0, 0, f.w(), f.h()) : g2.getTransform().createTransformedShape(clip).getBounds();
+        thinLine.draw(f.overlayPx(), f.w(), r, path.getPathIterator(null), sx, sy, Math.sqrt(sx * sy), g2.getColor().getRGB());
     }
 
     /** This frame's orbit paths, being traced on worker threads (null: not asked for). */
@@ -9097,8 +9197,9 @@ public class SolarSystemSimulation extends JPanel
      */
     void advanceFrame(double dtReal) {
         nextMeterFrame();                                       // what is painted after this tick is a new frame
-        if (cinema != null) { cinemaFrame(dtReal); return; }   // the script has the clock and the camera
+        if (cinema != null) { nextDetail(cinema.playing || cinema.t != detailT); detailT = cinema.t; cinemaFrame(dtReal); return; }   // the script has the clock and the camera
         if (shot != null) {                                     // a shot in place: likewise, while it plays
+            nextDetail(true);
             shotFrame(dtReal);
             if (lessonStudio != null) lessonStudio.tick(dtReal);
             repaint();
@@ -9271,6 +9372,8 @@ public class SolarSystemSimulation extends JPanel
      */
     private static volatile long lastInputNanos = System.nanoTime();
     private long lastPaintNanos, lastPaintSig;
+    private long lastPose;
+    private double detailT;                        // the film's time at the last tick
     private static final long INPUT_GRACE_NS = 1_500_000_000L, IDLE_REPAINT_NS = 500_000_000L;
 
     /** Record app-wide input, so the idle-frame check repaints while the user is doing anything. */
@@ -9286,6 +9389,9 @@ public class SolarSystemSimulation extends JPanel
     private boolean frameNeedsPaint() {
         long now = System.nanoTime();
         long sig = sceneSignature();
+        long pose = poseSignature();
+        nextDetail(pose != lastPose || !simulationPaused && Math.abs(timeScale) >= 60 || !Double.isNaN(glideTarget));
+        lastPose = pose;
         boolean live = !simulationPaused || lessonActive() || moonViewActive || steering() || skyViewActive || earthExplorerActive
                 || missionPlayer.isActive() || now - lastInputNanos < INPUT_GRACE_NS;
         if (live || sig != lastPaintSig || now - lastPaintNanos > IDLE_REPAINT_NS) {
@@ -9305,6 +9411,18 @@ public class SolarSystemSimulation extends JPanel
                 followingPlanet ? 1 : 0, followingMoon ? 1 : 0, apparentPositions ? 1 : 0, gpuInUse() ? 1 : 0 };
         for (int v : k) h = h * 31 + v;
         return h;
+    }
+
+    /** A hash of how the scene is looked at. (A camera that goes along with a body is at rest: at the clock's slow speeds so is the picture.) */
+    private long poseSignature() {
+        long h = 17;
+        boolean along = followingPlanet || followingMoon;
+        double[] d = { along ? 0 : camX, along ? 0 : camY, along ? 0 : camZ, currentZoom, viewYawRad, viewPitchRad, viewRollRad, geLat, geLon, geZoom };
+        for (double v : d) h = h * 31 + Double.doubleToLongBits(v);
+        if (flying) for (double v : flight.eye) h = h * 31 + Double.doubleToLongBits(v);
+        if (skyViewActive) h = h * 31 + skyView.lookingAt();
+        if (moonViewActive) h = h * 31 + moonView.lookingAt();
+        return h * 31 + getWidth() * 10_007L + getHeight();
     }
 
     /**

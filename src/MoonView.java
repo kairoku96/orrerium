@@ -13,6 +13,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.CompletableFuture;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -38,6 +39,8 @@ final class MoonView {
         void goToNow();
         /** Seconds of the simulation's clock in a real one; 0 when paused. */
         double timeScale();
+        /** The share of the pixels, each way, that a changing picture is to be drawn with now (see {@link Detail}). */
+        default double detailScale() { return 1; }
         /** Whether to show text over the picture. */
         boolean showText();
         void repaint();
@@ -86,7 +89,7 @@ final class MoonView {
     /** The ground's scale while the picture is changing; it is drawn in full once it is still. */
     private static final double MOVING = 0.7;
     private double sharp;                                // the ground's scale in the picture
-    private BufferedImage picture;
+    private BufferedImage picture, enlarged;
     private double[] drawn;                              // what the picture is of
     private double drawnT;
     private volatile boolean newShadows;
@@ -120,10 +123,18 @@ final class MoonView {
             try {
                 Thread.sleep((long) (1000 * wait));
                 if (turn != opened) return;
-                if (g == null) g = MoonTerrain.load("apollo17");
-                StarCatalog.get();
-                r = new MoonTerrainRenderer(g, lost);
-                // A small picture, for the sky's maps and the first shadows.
+                if (lost != null) r = new MoonTerrainRenderer(g, lost);
+                else {
+                    // Side by side: the ground's colours, the ephemerides, the stars and the heights;
+                    // then the shadows, only roughly (they are made in full once the view is up).
+                    double[] site = MoonTerrain.site("apollo17");
+                    var colours = CompletableFuture.supplyAsync(() -> MoonTerrainRenderer.colours(site[0], site[1]));
+                    CompletableFuture.runAsync(() -> { SolarSystemSimulation.ephemerisStates(t); MoonEphemeris.geocentricEclipticAU(t); });
+                    CompletableFuture.runAsync(SkyLight::get);
+                    if (g == null) g = MoonTerrain.load("apollo17");
+                    r = new MoonTerrainRenderer(g, colours, new MoonHorizon(g, MoonLight.at(g, t).sunAz(), true));
+                }
+                // A small picture, for the sky's maps and to have the GPU's programs ready.
                 MoonSky first = new MoonSky(g, null);
                 r.draw(first.frame(new MoonTerrainRenderer.View(0, 0, EYE, 0, 0, 60, first.at(t).light, 1), t, 64, 36));
             } catch (Throwable e) {
@@ -344,6 +355,9 @@ final class MoonView {
 
     boolean onButton(int x, int y) { return buttons.stream().anyMatch(b -> b.contains(x, y)); }
 
+    /** A hash of where the view looks from, and where to. */
+    long lookingAt() { return java.util.Objects.hash(east, north, az, up, fov); }
+
     void paint(Graphics2D g2, int w, int h) {
         buttons.clear();
         if (w < 2 || h < 2) return;
@@ -372,7 +386,7 @@ final class MoonView {
         g.setTransform(new AffineTransform());
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         if (Math.abs(dw - picture.getWidth()) <= 1 && Math.abs(dh - picture.getHeight()) <= 1) g.drawImage(picture, x0, y0, null);
-        else g.drawImage(picture, x0, y0, dw, dh, null);
+        else g.drawImage(enlarged = Detail.fit(picture, dw, dh, enlarged), x0, y0, null);
         g.dispose();
         if (host.showText()) text(g2, w, h);
     }
@@ -380,6 +394,8 @@ final class MoonView {
     private void render(Graphics2D g2, int w, int h) {
         AffineTransform at = g2.getTransform();
         double sx = Math.max(0.1, at.getScaleX()), sy = Math.max(0.1, at.getScaleY()), k = Math.min(1, Math.sqrt(MOST_PIXELS / (w * sx * h * sy)));
+        double[] pose = {east, north, az, up, fov, ev};
+        if (drawn != null && !settle && !java.util.Arrays.equals(pose, java.util.Arrays.copyOf(drawn, 6))) k *= host.detailScale();   // on the move
         int pw = Math.max(2, (int) Math.ceil(w * sx * k)), ph = Math.max(2, (int) Math.ceil(h * sy * k));
         double t = host.simTimeSec();
         for (int tries = 0; ; tries++) {

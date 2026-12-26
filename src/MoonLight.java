@@ -129,27 +129,30 @@ record MoonLight(double[] sun, double sunRadius, double sunlight, double sunSeen
      * {@code n × n} grid of nodes over ±{@code half} metres, north row first: the 3-D view's own
      * map, scaled as there so that the whole Moon has its measured geometric albedo.
      */
-    static float[] reflectance(MoonTerrain g, int n, double half) {
-        double[] a = mean("moon_diffuse.jpg");
-        double gain = MOON_ALBEDO / lum(a), la0 = Math.toRadians(g.latDeg);
+    static float[] reflectance(MoonTerrain g, int n, double half) { return reflectance(g.latDeg, g.lonDeg, n, half); }
+
+    static float[] reflectance(double latDeg, double lonDeg, int n, double half) {
+        var whole = java.util.concurrent.CompletableFuture.supplyAsync(() -> mean("moon_diffuse.jpg"));     // the map is read twice, side by side
+        double la0 = Math.toRadians(latDeg);
         try (ImageInputStream in = ImageIO.createImageInputStream(texture("moon_diffuse.jpg"))) {
             ImageReader r = ImageIO.getImageReaders(in).next();
             r.setInput(in);
             int W = r.getWidth(0), H = r.getHeight(0);
             double reach = half * 1.5 / MoonTerrain.R, pad = reach / Math.cos(la0);
-            int x0 = (int) ((g.lonDeg / 360 + 0.5 - pad / (2 * Math.PI)) * W), x1 = (int) ((g.lonDeg / 360 + 0.5 + pad / (2 * Math.PI)) * W) + 2;
+            int x0 = (int) ((lonDeg / 360 + 0.5 - pad / (2 * Math.PI)) * W), x1 = (int) ((lonDeg / 360 + 0.5 + pad / (2 * Math.PI)) * W) + 2;
             int y0 = (int) ((0.5 - (la0 + reach) / Math.PI) * H), y1 = (int) ((0.5 - (la0 - reach) / Math.PI) * H) + 2;
             ImageReadParam p = r.getDefaultReadParam();
             p.setSourceRegion(new Rectangle(x0, y0, x1 - x0, y1 - y0));
             BufferedImage im = r.read(0, p);
             r.dispose();
             float[] out = new float[n * n * 3];
+            double gain = MOON_ALBEDO / lum(whole.join());
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++) {
                     double e = (2.0 * i / (n - 1) - 1) * half, nn = (1 - 2.0 * j / (n - 1)) * half, rho = Math.hypot(e, nn), c = rho / MoonTerrain.R;
                     double s = rho > 0 ? Math.sin(c) / rho : 1 / MoonTerrain.R;
                     double lat = Math.asin(Math.cos(c) * Math.sin(la0) + nn * s * Math.cos(la0));
-                    double lon = Math.toRadians(g.lonDeg) + Math.atan2(e * s, Math.cos(la0) * Math.cos(c) - nn * s * Math.sin(la0));
+                    double lon = Math.toRadians(lonDeg) + Math.atan2(e * s, Math.cos(la0) * Math.cos(c) - nn * s * Math.sin(la0));
                     double x = (lon / (2 * Math.PI) + 0.5) * W - 0.5 - x0, y = (0.5 - lat / Math.PI) * H - 0.5 - y0;
                     int ix = (int) x, iy = (int) y;
                     double fx = x - ix, fy = y - iy;

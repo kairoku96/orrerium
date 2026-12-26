@@ -22,7 +22,8 @@ import java.util.zip.ZipInputStream;
 /**
  * Updates a packaged copy of the app from its GitHub releases, which {@code publish.ps1} and the
  * Packages workflow make. {@link #prepare} reads the newest release's {@code latest.properties},
- * downloads this copy's installer and checks its SHA-256; {@link #applyOnExit} then starts a small
+ * downloads this copy's installer (going on where an earlier try stopped) and checks its SHA-256, or for a
+ * portable copy only the files that changed ({@link ZipParts}); {@link #applyOnExit} then starts a small
  * script that waits for the app to close and puts the new version in place:
  * <ul>
  *   <li>Windows, installed: runs the new setup .exe, which upgrades the old version;</li>
@@ -94,19 +95,80 @@ final class Updater {
                 throw new CannotUpdate("Orrerium " + rel.version() + " is out, but this copy is in a folder it can't change.");
             Files.createDirectories(downloads());
             Path file = downloads().resolve(rel.file());
-            if (!Files.isRegularFile(file) || !sha256(file).equals(rel.sha256())) {
-                Path part = downloads().resolve(rel.file() + ".part");
-                HttpResponse<Path> d = http.send(request((base != null ? base
-                        : RELEASES + "/download/v" + rel.version()) + "/" + rel.file()), HttpResponse.BodyHandlers.ofFile(part));
-                if (d.statusCode() != 200) throw new IOException("the download answered " + d.statusCode());
-                if (!sha256(part).equals(rel.sha256())) {
-                    Files.delete(part);
-                    throw new IOException("the download was damaged");
-                }
-                Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
+            String url = (base != null ? base : RELEASES + "/download/v" + rel.version()) + "/" + rel.file();
+            boolean had = Files.isRegularFile(file) && sha256(file).equals(rel.sha256());
+            if (!had && WINDOWS && swap) {
+                Path app = stageChanges(http, url);
+                if (app != null) return new Ready(rel.version(), app);
             }
+            if (!had) download(http, url, file, rel.sha256());
             return new Ready(rel.version(), swap ? stage(file) : file);
         }
+    }
+
+    /**
+     * Download {@code url} to {@code file} and check it. What arrives is kept beside it until it is
+     * all there: a lost connection, or quitting the app, only holds it up.
+     */
+    static void download(HttpClient http, String url, Path file, String sha256) throws Exception {
+        Path part = file.resolveSibling(file.getFileName() + ".part");
+        boolean whole = !Files.exists(part);                       // nothing in it is from an earlier try
+        for (int failed = 0; ; ) {
+            long have = Files.exists(part) ? Files.size(part) : 0;
+            try {
+                HttpRequest.Builder q = ask(url);
+                if (have > 0) q.header("Range", "bytes=" + have + "-");
+                HttpResponse<InputStream> d = http.send(q.build(), HttpResponse.BodyHandlers.ofInputStream());
+                try (InputStream in = d.body()) {
+                    boolean more = d.statusCode() == 206 && d.headers().firstValue("Content-Range").orElse("").startsWith("bytes " + have + "-");
+                    if (more || d.statusCode() == 200) {
+                        try (var out = Files.newOutputStream(part, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                                more ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) { in.transferTo(out); }
+                    } else if (d.statusCode() != 416)              // (416: there is no more)
+                        throw new CannotFetch("the download answered " + d.statusCode());
+                }
+            } catch (CannotFetch e) {
+                throw e;
+            } catch (IOException e) {
+                // Go on from there, unless it keeps failing without getting anywhere.
+                failed = Files.exists(part) && Files.size(part) > have ? 0 : failed + 1;
+                if (failed >= 3) throw e;
+                Thread.sleep(1000L * failed);
+                continue;
+            }
+            if (sha256(part).equals(sha256)) break;
+            Files.delete(part);
+            if (whole) throw new IOException("the download was damaged");
+            whole = true;                                          // what was there was of something else: once more from the start
+        }
+        Files.move(part, file, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** The server's answer is no. */
+    private static final class CannotFetch extends IOException {
+        CannotFetch(String message) { super(message); }
+    }
+
+    /** The new version put together from this copy's files and the few that changed; null if the whole has to be downloaded. */
+    private static Path stageChanges(HttpClient http, String url) throws Exception {
+        try {
+            emptyStaging();
+            ZipParts z = new ZipParts(http, () -> ask(url));
+            if (!z.unpack(appRoot(), "Orrerium/", staging())) return null;
+            Path app = staging().resolve("Orrerium");
+            run(120, app.resolve("Orrerium.exe").toString());
+            System.out.println("Downloaded " + (z.received + 1023) / 1024 + " KB of changes");
+            return app;
+        } catch (IOException e) {
+            System.err.println("Updating by parts: " + e);
+            return null;
+        }
+    }
+
+    private static void emptyStaging() throws IOException {
+        deleteTree(staging());
+        Files.createDirectories(staging());
+        if (WINDOWS) Files.setAttribute(staging(), "dos:hidden", true);
     }
 
     /** This copy's entry in {@code latest.properties}. */
@@ -126,8 +188,10 @@ final class Updater {
         }
     }
 
-    private static HttpRequest request(String url) {
-        return HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Orrerium").timeout(Duration.ofSeconds(30)).build();
+    private static HttpRequest request(String url) { return ask(url).build(); }
+
+    private static HttpRequest.Builder ask(String url) {
+        return HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Orrerium").timeout(Duration.ofSeconds(30));
     }
 
     static String sha256(Path file) throws Exception {
@@ -142,11 +206,9 @@ final class Updater {
 
     /** Unpacks the download beside the running app and runs the new copy's self-test. */
     private static Path stage(Path file) throws Exception {
-        deleteTree(staging());
-        Files.createDirectories(staging());
+        emptyStaging();
         Path app, exe;
         if (WINDOWS) {
-            Files.setAttribute(staging(), "dos:hidden", true);
             unzip(file, staging());
             app = staging().resolve("Orrerium");
             exe = app.resolve("Orrerium.exe");

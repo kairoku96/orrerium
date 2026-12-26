@@ -18,6 +18,7 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Scroll out past the planets and keep going: the view carries on among the stars, each at its measured distance, up to 1,000 light-years from the Sun, and scrolls back in the same way. To steer the camera yourself, choose View > Fly through space (F). The constellations come apart, nearby stars brighten and the Sun becomes an ordinary star.
 - Fly up to other stars (scroll out or fly, then press G to choose one or find it by name): each is a disc of its real size (measured, or worked out from its light) and colour, from white dwarfs as small as Earth to red supergiants.
 - Visit planets around other stars: Proxima Centauri's, the seven of TRAPPIST-1 and more than 2,800 others go round on their measured orbits. No one has seen their surfaces, so they are drawn plain.
+- Choose how finely moving views are drawn, in View > Detail while moving. Automatic draws them more coarsely only if your computer can't keep up, and a view at rest is always sharp.
 
 ### Improved
 - Simpler menus: the transfer planner is gone, and the orbit overlays and the Sun's wobble are hidden until you turn on View > Show advanced tools.
@@ -28,6 +29,9 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Smoother shading, without bands, at the edge of night and in haze.
 - Cinema, turning the 3-D view and flying among the stars run faster, and looking around in Sky from Earth is about twice as fast.
 - Scrolling in on Earth now simply brings you closer, as with any other planet; it no longer switches to a street map. The globe that shows a solar eclipse's path is still there.
+- The 3-D view's stars, Milky Way and orbit lines are drawn faster, which makes it much smoother on slower computers.
+- Stand on the Moon opens in about half the time: the shadows start out rough and sharpen shortly after.
+- An update whose download is interrupted goes on from where it stopped, and the portable Windows version downloads only the files that changed.
 
 ### Fixed
 - The camera can no longer scroll into the Sun, or end up inside a planet or moon when you scroll or turn the view.

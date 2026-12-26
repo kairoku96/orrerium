@@ -23,9 +23,11 @@ on:
       - packaging/**
       - assets/icon/**
       - scripts/release_files.sh
+      - scripts/range_server.py
       - scripts/test_update.sh
       - src/Assets.java
       - src/Updater.java
+      - src/ZipParts.java
       - src/SaturnIcon.java
       - .github/workflows/package.yml
 

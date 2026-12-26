@@ -61,13 +61,23 @@ final class MoonTerrainRenderer {
     double lastMs;
 
     private float[] albedo;                               // the ground's colours, as loaded
+    private java.util.concurrent.Future<float[]> colours;
+
+    /** The colours of the ground around a place, as a renderer needs them. */
+    static float[] colours(double latDeg, double lonDeg) { return MoonLight.reflectance(latDeg, lonDeg, ALBEDO_N, MoonTerrain.REACH); }
 
     MoonTerrainRenderer(MoonTerrain ground) { this(ground, null); }
 
     /** In place of {@code lost}, whose GPU context is gone (or null): what it had worked out is used again. */
     MoonTerrainRenderer(MoonTerrain ground, MoonTerrainRenderer lost) {
+        this(ground, lost == null ? null : java.util.concurrent.CompletableFuture.completedFuture(lost.albedo), lost == null ? null : lost.horizon);
+    }
+
+    /** With the ground's colours ({@link #colours}) being worked out elsewhere, and horizon maps to begin with; either may be null. */
+    MoonTerrainRenderer(MoonTerrain ground, java.util.concurrent.Future<float[]> colours, MoonHorizon horizon) {
         this.ground = ground;
-        if (lost != null) { albedo = lost.albedo; coming = lost.horizon; }
+        this.colours = colours;
+        coming = horizon;
         tex = new int[ground.levels.length];
         shade = new int[tex.length];
         shadeAll = new int[tex.length];
@@ -113,7 +123,12 @@ final class MoonTerrainRenderer {
         float[] phase = new float[181];
         for (int g = 0; g <= 180; g++) phase[g] = (float) LinearLight.regolithPhase(Math.toRadians(g));
         phaseTex = floatTexture(gl, 0, 181, 1, 1, phase);
-        if (albedo == null) albedo = MoonLight.reflectance(ground, ALBEDO_N, MoonTerrain.REACH);
+        try {
+            albedo = colours != null ? colours.get() : colours(ground.latDeg, ground.lonDeg);
+        } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
+        colours = null;
         albedoTex = floatTexture(gl, 0, ALBEDO_N, ALBEDO_N, 3, albedo);
         int[] b = new int[2];
         gl.glGenBuffers(2, b, 0);
@@ -184,7 +199,7 @@ final class MoonTerrainRenderer {
      */
     Runnable shadowsReady;
     /** For maps made while the view runs: some of the cores, as a graphics chip that shares the processor's power slows when all are busy. */
-    private static final java.util.concurrent.ForkJoinPool FEW = new java.util.concurrent.ForkJoinPool(Math.max(1, Runtime.getRuntime().availableProcessors() / 4));
+    private static final java.util.concurrent.ForkJoinPool FEW = new java.util.concurrent.ForkJoinPool(Math.max(2, Runtime.getRuntime().availableProcessors() / 4));
     private volatile MoonHorizon coming;
     private volatile boolean working;
 

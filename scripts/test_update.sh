@@ -31,7 +31,7 @@ cp build/package/dist/Orrerium-"$NEW"-* "$T/new/"
 bash scripts/release_files.sh "$NEW" "$T/new" --allow-missing
 PY="$(command -v python3 || command -v python)"
 if ! "$PY" -c '' 2>/dev/null; then PY=python; fi      # the Microsoft Store's python3 stub
-"$PY" -m http.server $PORT --bind 127.0.0.1 --directory "$T/new" > "$T/server.log" 2>&1 &
+"$PY" scripts/range_server.py $PORT "$T/new" > "$T/server.log" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
 # Python takes the port, looks its own name up (slow on some Macs) and only then listens; a connection
@@ -86,6 +86,7 @@ else
     echo mine > "$A/my notes.txt"
     before="$(ls -A "$A")"
     update "$A/Orrerium.exe" "$A/app/Orrerium.cfg" "$T/home" restart
+    if ls "$T/home/.orrerium/updates/"*.zip >/dev/null 2>&1; then fail "it downloaded all of the new version, not only what changed"; fi
     [ "$(cat "$A/my notes.txt")" = mine ] || fail "a file of the user's is gone"
     [ "$(ls -A "$A")" = "$before" ] || fail "the folder now holds: $(ls -A "$A")"
 

@@ -286,6 +286,27 @@ final class SkyLight {
         bscYears = years;
     }
 
+    /** The bright stars at the date (Julian years from J2000), to the nearest year. */
+    synchronized StarSpace.Points bright(StarCatalog cat, double years) {
+        if (cat == null) return new StarSpace.Points(0);
+        ensureBright(cat, years);
+        return new StarSpace.Points(bx, by, bz, br, bg, bb, bx.length);
+    }
+
+    /** What {@link SkyGpu} needs to draw the sky from {@code at}, as {@link #render}'s other form does. */
+    SkyGpu.Away away(StarCatalog cat, double years, StarSpace space, double[] at, boolean sun, double body, int... without) {
+        StarSpace.Points b = StarSpace.hold(StarSpace.seen(bright(cat, years), space.bright, at), body), o = StarSpace.hold(space.others(at), body);
+        if (!sun) o.r[o.n - 1] = o.g[o.n - 1] = o.b[o.n - 1] = 0;
+        int[] faint = Arrays.stream(without).filter(i -> i >= b.n && i < b.n + nTycho).map(i -> i - b.n).sorted().toArray();
+        for (int i : without) {
+            StarSpace.Points p = i < b.n ? b : i >= b.n + nTycho ? o : null;
+            if (p == null) continue;
+            int k = p == b ? i : i - b.n - nTycho;
+            p.r[k] = p.g[k] = p.b[k] = 0;
+        }
+        return new SkyGpu.Away(at, space.faint, new StarSpace.Points[]{b, o}, faint, body);
+    }
+
     // --- rendering ----------------------------------------------------------------------------
 
     /**

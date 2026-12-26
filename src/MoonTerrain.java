@@ -42,13 +42,25 @@ final class MoonTerrain {
         latDeg = lat; lonDeg = lon; this.base = base; this.levels = levels;
     }
 
-    /** Read {@code assets/moon/surface/<name>.ter.gz}. */
+    private static DataInputStream open(String name) throws IOException {
+        DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(
+                Files.newInputStream(Assets.path("moon", "surface", name + ".ter.gz")), 1 << 16), 1 << 16));
+        if (in.readInt() == 0x54455231) return in;
+        in.close();
+        throw new IOException(name + ": not a terrain file");
+    }
+
+    /** Where a terrain lies: its latitude and longitude (deg), without reading the rest. */
+    static double[] site(String name) throws IOException {
+        try (DataInputStream in = open(name)) { return new double[]{in.readDouble(), in.readDouble()}; }
+    }
+
+    /** Read {@code assets/moon/surface/<name>.ter.gz}. Each grid is worked out while the next is read. */
     static MoonTerrain load(String name) throws IOException {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(
-                Files.newInputStream(Assets.path("moon", "surface", name + ".ter.gz")), 1 << 16), 1 << 16))) {
-            if (in.readInt() != 0x54455231) throw new IOException(name + ": not a terrain file");
+        try (DataInputStream in = open(name)) {
             double lat = in.readDouble(), lon = in.readDouble(), base = Double.NaN;
             Level[] ls = new Level[in.readInt()];
+            java.util.concurrent.CompletableFuture<?>[] work = new java.util.concurrent.CompletableFuture<?>[ls.length];
             for (int l = 0; l < ls.length; l++) {
                 int n = in.readInt();
                 double step = in.readDouble(), lo = in.readDouble(), unit = in.readDouble();
@@ -57,16 +69,19 @@ final class MoonTerrain {
                 if (l == 0) base = Math.rint(lo);
                 double b = base;
                 float[] c = new float[n * n];
-                IntStream.range(0, n).parallel().forEach(y -> {
-                    int v = 0;
-                    for (int x = 0, i = y * n; x < n; x++, i++) {
-                        v = (v + ((hi[i] & 255) << 8 | low[i] & 255)) & 0xFFFF;
-                        c[i] = (float) (lo - b + v * unit);
-                    }
+                work[l] = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                    IntStream.range(0, n).parallel().forEach(y -> {
+                        int v = 0;
+                        for (int x = 0, i = y * n; x < n; x++, i++) {
+                            v = (v + ((hi[i] & 255) << 8 | low[i] & 255)) & 0xFFFF;
+                            c[i] = (float) (lo - b + v * unit);
+                        }
+                    });
+                    splineCoefficients(c, n);
                 });
-                splineCoefficients(c, n);
                 ls[l] = new Level(n, step, c);
             }
+            java.util.concurrent.CompletableFuture.allOf(work).join();
             return new MoonTerrain(lat, lon, base, ls);
         }
     }
@@ -120,6 +135,18 @@ final class MoonTerrain {
         out[0] = h; out[1] = hx / l.step; out[2] = -hy / l.step;
     }
 
+    /** The height alone, as {@link #sample} finds it. */
+    private static double height(Level l, double e, double n) {
+        double x = e / l.step + (l.n - 1) / 2, y = (l.n - 1) / 2 - n / l.step;
+        int ix = Math.max(1, Math.min(l.n - 3, (int) Math.floor(x))), iy = Math.max(1, Math.min(l.n - 3, (int) Math.floor(y)));
+        double fx = x - ix, fy = y - iy, a = weight(0, fx), b = weight(1, fx), c = weight(2, fx), d = weight(3, fx), h = 0;
+        for (int j = 0; j < 4; j++) {
+            int o = (iy + j - 1) * l.n + ix - 1;
+            h += (l.c[o] * a + l.c[o + 1] * b + l.c[o + 2] * c + l.c[o + 3] * d) * weight(j, fy);
+        }
+        return h;
+    }
+
     private static double weight(int i, double f) {
         double g = 1 - f;
         return switch (i) {
@@ -151,13 +178,11 @@ final class MoonTerrain {
 
     /** The ground's height (m above the 1737.4 km sphere) {@code e} metres east and {@code n} north of the site. */
     double height(double e, double n) {
-        double[] s = new double[3];
         double h = 0, left = 1;
         for (int k = 0; k < levels.length && left > 0; k++) {
             double w = k == levels.length - 1 ? 1 : share(levels[k], e, n);
             if (w == 0) continue;
-            sample(levels[k], e, n, s);
-            h += left * w * s[0];
+            h += left * w * height(levels[k], e, n);
             left *= 1 - w;
         }
         return base + h;
