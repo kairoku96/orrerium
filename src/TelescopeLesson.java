@@ -391,6 +391,7 @@ final class TelescopeLesson extends LessonKit {
                         Hubble has a 2.4 m mirror. In visible light (0.55 µm): 0.25″ × 0.55 / 2.4 = **0.06″**.
                         """)
                 .sky("Pluto", close)
+                .diagram()
                 .enter(() -> { pluto.run(); site = 0; rho = 0; logD = Math.log10(100); logTo = Double.NaN; })
                 .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); })
                 .controls(c -> {
@@ -427,6 +428,7 @@ final class TelescopeLesson extends LessonKit {
                         the blur. It works best in infrared light.
                         """)
                 .sky("Pluto", close)
+                .diagram()
                 .enter(() -> { pluto.run(); site = 1; rho = SITE_RHO[1]; logD = Math.log10(2400); logTo = Double.NaN; })
                 .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); rho = SITE_RHO[site]; })
                 .controls(c -> {
@@ -473,6 +475,7 @@ final class TelescopeLesson extends LessonKit {
                         """)
                 .reviews("Why put telescopes on mountains and in space?")
                 .sky("Pluto", close)
+                .diagram()
                 .enter(() -> { pluto.run(); site = 1; rho = SITE_RHO[1]; logD = Math.log10(100); logTo = Double.NaN; })
                 .live(() -> { host.skyOptics(6.5, 20000, null); host.skyAir(0); })
                 .quiz("Which telescope gives the sharpest view?", 3,

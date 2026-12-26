@@ -65,6 +65,21 @@ final class StudyGuide {
             case LessonStudio.KIRKWOOD -> List.of(
                     "Explain why the asteroid belt has gaps",
                     "Work out an asteroid's year from Jupiter's");
+            case LessonStudio.TIDES -> List.of(
+                    "Explain why most beaches get two high tides a day",
+                    "Say when the biggest and smallest tides come",
+                    "Explain how tides lock a moon's spin");
+            case LessonStudio.RINGS -> List.of(
+                    "Explain how we know Saturn's rings aren't solid",
+                    "Say how a moon can keep a gap open");
+            case LessonStudio.COMETS -> List.of(
+                    "Say when a comet grows a tail, and why",
+                    "Work out which way its tail points",
+                    "Explain why meteor showers come back each year");
+            case LessonStudio.FORMATION -> List.of(
+                    "Describe the pattern in the planets' orbits",
+                    "Explain how a cloud became a flat disc",
+                    "Say why giant planets formed far from the Sun");
             case LessonStudio.WOBBLE -> List.of(
                     "Explain why a star with a planet wobbles",
                     "Describe two ways to find a planet we can't see",
@@ -103,8 +118,11 @@ final class StudyGuide {
             term("asteroid belt", "The region between Mars and Jupiter where most of the known asteroids orbit the Sun."),
             term("astronomical unit", "The average distance from Earth to the Sun, about 150 million km. Its short name is AU.", "astronomical units", "AU"),
             term("azimuth", "Which way to face, as an angle from north through east: north 0°, east 90°, south 180°, west 270°."),
+            term("Cassini Division", "The widest gap in Saturn's rings, kept open by the repeated tugs of the moon Mimas."),
             term("centre of mass", "The balance point of two bodies in orbit. Both circle it, and the heavier one is closer to it."),
             term("circumpolar", "Said of a star that never sets where you are, because it is close to the pole of the sky."),
+            term("coma", "The glowing cloud of gas and dust around the solid centre of a comet."),
+            term("comet", "A lump of ice and dust that orbits the Sun. Near the Sun its ice turns to gas, and it grows a tail.", "comets"),
             term("diffraction limit", "The finest detail a perfect telescope can see, set by light spreading out at the edge of its mirror."),
             term("Doppler effect", "The change in a wave when its source moves. Light shifts toward blue as a star comes closer and toward red as it moves away."),
             term("earthshine", "Sunlight that bounces off Earth and faintly lights the dark part of the Moon."),
@@ -114,6 +132,7 @@ final class StudyGuide {
             term("first quarter", "The Moon's phase about a week after new moon, a quarter of the way round. Half of its face is lit."),
             everyday("flux", "How much light lands on each square metre. It gets weaker as you move away from the star."),
             everyday("focus", "One of two special points inside an ellipse. The Sun is at one focus of every planet's orbit.", "foci"),
+            term("frost line", "The distance from a young star past which water froze to ice. The Sun's was between Mars and Jupiter."),
             term("full moon", "The phase when the Moon is on the far side of Earth from the Sun, and we see its whole lit face."),
             term("greenhouse effect", "The way a planet's air lets sunlight in but slows the heat going back out, which keeps it warmer."),
             term("habitable zone", "The distances from a star where a planet like Earth could have liquid water.", "habitable zones"),
@@ -127,6 +146,8 @@ final class StudyGuide {
             term("light-year", "The distance light travels in one year: about 9.5 trillion km.", "light-years"),
             term("luminosity", "The total power a star gives off in all directions. It doesn't depend on where you are."),
             term("lunar eclipse", "When the Moon passes through Earth's shadow. It can only happen at full moon.", "lunar eclipses"),
+            term("meteor shower", "Many shooting stars over a few nights, when Earth crosses the dust that a comet left along its orbit.", "meteor showers"),
+            term("neap tides", "The smallest tides, around the half Moons, when the Sun and Moon pull at right angles.", "neap tide"),
             term("new moon", "The phase when the Moon is on the Sun's side of Earth, with its lit half facing away from us.", "new moons"),
             term("north celestial pole", "The still point that the northern sky seems to turn around. Earth's axis points to it."),
             term("opposition", "When the Sun, Earth and an outer planet are in line, with Earth in the middle."),
@@ -140,9 +161,15 @@ final class StudyGuide {
             term("resonance", "When orbits keep a simple rhythm, such as 2 trips to 1, so the same tugs repeat and add up."),
             term("retrograde motion", "When a planet seems to go backward against the stars for a while."),
             everyday("seeing", "The blur that moving air gives a telescope's picture."),
+            term("shepherd moon", "A small moon whose gravity keeps the edge of a ring sharp.", "shepherd moons"),
             term("solar eclipse", "When the Moon's shadow falls on Earth. It can only happen at new moon.", "solar eclipses"),
+            term("solar nebula", "The turning cloud of gas and dust that the Sun and planets formed from, 4.6 billion years ago."),
+            term("solar wind", "A thin stream of tiny particles that blows outward from the Sun all the time."),
+            term("spring tides", "The biggest tides, around new moon and full moon, when the Sun and Moon pull in line.", "spring tide"),
             term("Stefan–Boltzmann law", "Hotter things give off far more light: twice the temperature gives 16 times the light from each square metre."),
             term("synchronous rotation", "Spinning exactly once per orbit, so the same side always faces the body it goes around."),
+            term("tidal locking", "When tides have slowed a body's spin until the same side always faces the body it goes around."),
+            term("tides", "The rise and fall of the sea, caused by the pull of the Moon and the Sun.", "tide"),
             term("total lunar eclipse", "A lunar eclipse with the whole Moon inside the dark core of Earth's shadow."),
             term("total solar eclipse", "A solar eclipse when the Moon covers the whole Sun, as seen from inside its dark shadow."),
             term("transit", "When a planet passes in front of its star. The star looks a little dimmer while it crosses."),

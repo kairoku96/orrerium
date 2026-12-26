@@ -4,9 +4,9 @@ Source: AST101 *Exploring the Solar System* (UTM, Dr. Lea Hirsch), slides for Da
 review. AST101 is the non-specialist course, so its lessons leave out what the course doesn't teach
 (radians, solid angle, RA/Dec and sidereal time, magnitudes, parsecs, intensity integrals, interferometry).
 
-All fifteen lessons use the guided layout described below, with steps written for this course. Ten of the
-lessons are shared with AST221 and five are AST101's own (Moon phases, retrograde Mars, light travel time,
-Jupiter's moons, Kirkwood gaps). In a shared lesson each course sees its own steps: AST101's come from the
+All nineteen lessons use the guided layout described below, with steps written for this course. Ten of the
+lessons are shared with AST221 and nine are AST101's own (Moon phases, retrograde Mars, light travel time,
+tides, how the Solar System formed, Jupiter's moons, Saturn's rings, Kirkwood gaps, comets). In a shared lesson each course sees its own steps: AST101's come from the
 class's `guided(...)` method (`OrbitGuide` and `LightGuide` for the two lessons inside `LessonStudio.java`),
 and are added with `LessonKit.ast101(...)`, which marks them guided and `.only("AST101")`. The bundle is
 defined in `LessonStudio.COURSES`, where the `GUIDED` filter keeps exactly those steps.
@@ -26,13 +26,17 @@ as the step opens, and `.reviews("step title")` puts a "Reviews step N … go ba
 | 6 | Mars Goes Backwards (new) | 9 (retrograde motion, phases of Venus, geocentric vs heliocentric) | What path does Mars take across the stars? · Why does Mars seem to back up? · What does Venus look like in a telescope? · Check: when Mars goes backward · Check: a small, nearly full Venus |
 | 7 | **Stellar Parallax** | 9 (Tycho's search for parallax) | How does a nearby star shift? · Do farther stars shift more or less? · Check: a star twice as far · Check: why Tycho saw no shift |
 | 8 | Weighing the Solar System | 10 (Newton's version of Kepler III) | How long is a year on Jupiter? · What keeps Earth in its orbit? · How can you weigh Jupiter? · What do Pluto and its moon go around? · What if the Sun were heavier? · Check: a planet four times as far · Check: a heavier host star |
-| 9 | **Luminosity & Flux** | 22 (light spreads out with distance) | How much power does the Sun give off? · Does a bigger bubble catch more light? · Why is sunlight weaker farther out? · Check: moving Earth out · Check: what changes? |
-| 10 | Hot Bodies Glow | 13 (thermal light), 22 (planet temperatures, albedo), 32 (habitable zone) | What does a star's colour tell you? · How much brighter is a hotter star? · Which planet is the hottest? · Does Mars get warmer when it is closer? · Where could another Earth be? · Check: a red star and a blue star · Check: hotter than Mercury |
-| 11 | **Spectral Lines** | 14 (atoms and spectra) | How does an atom take light away? · How do we know what stars are made of? · Which stars show hydrogen best? · Check: why only certain colours? · Check: a fingerprint · Check: the strongest hydrogen lines |
-| 12 | Telescope Power | 15 (collecting area, resolution), 17 (seeing, AO) | Why do we build such big telescopes? · How do telescopes see fine detail? · Why put telescopes on mountains and in space? · Check: a bigger mirror · Check: the sharpest view |
-| 13 | Jupiter's Moons in Step (new) | 25–27 (the Io–Europa–Ganymede resonance) | Which moon goes around fastest? · What rhythm do the moons keep? · Check: Ganymede's trip · Check: the fastest moon |
-| 14 | Gaps in the Asteroid Belt (new) | 28 (asteroid belt, Kirkwood gaps) | Is the asteroid belt evenly filled? · What made the gaps? · Check: in step with Jupiter · Check: an empty orbit |
-| 15 | The Sun Wobbles Too | 11 (centre of mass), 30–31 (exoplanet detection) | Does the Sun stay still? · How can we find a planet we can't see? · What if a planet crosses its star? · Check: which star is heavier? · Check: a star that blinks |
+| 9 | Tides (new) | 12 (tides, tidal locking, spring and neap tides) | How many high tides are there in a day? · When are the tides biggest? · What slowed the Moon's spin? · Check: the next high tide · Check: a half Moon |
+| 10 | **Luminosity & Flux** | 22 (light spreads out with distance) | How much power does the Sun give off? · Does a bigger bubble catch more light? · Why is sunlight weaker farther out? · Check: moving Earth out · Check: what changes? |
+| 11 | Hot Bodies Glow | 13 (thermal light), 22 (planet temperatures, albedo), 32 (habitable zone) | What does a star's colour tell you? · How much brighter is a hotter star? · Which planet is the hottest? · Does Mars get warmer when it is closer? · Where could another Earth be? · Check: a red star and a blue star · Check: hotter than Mercury |
+| 12 | **Spectral Lines** | 14 (atoms and spectra) | How does an atom take light away? · How do we know what stars are made of? · Which stars show hydrogen best? · Check: why only certain colours? · Check: a fingerprint · Check: the strongest hydrogen lines |
+| 13 | Telescope Power | 15 (collecting area, resolution), 17 (seeing, AO) | Why do we build such big telescopes? · How do telescopes see fine detail? · Why put telescopes on mountains and in space? · Check: a bigger mirror · Check: the sharpest view |
+| 14 | How the Solar System Formed (new) | 18 (patterns, nebular theory, frost line) | What pattern do the planets follow? · Why is the Solar System flat? · Why are the rocky planets close to the Sun? · Check: the Sun turns too · Check: a brighter star |
+| 15 | Jupiter's Moons in Step (new) | 25–27 (the Io–Europa–Ganymede resonance) | Which moon goes around fastest? · What rhythm do the moons keep? · Check: Ganymede's trip · Check: the fastest moon |
+| 16 | Saturn's Rings (new) | 25–27 (rings, shepherd moons) | Are Saturn's rings solid? · What keeps the big gap open? · Check: a race in the rings · Check: a gap in another ring |
+| 17 | Gaps in the Asteroid Belt (new) | 28 (asteroid belt, Kirkwood gaps) | Is the asteroid belt evenly filled? · What made the gaps? · Check: in step with Jupiter · Check: an empty orbit |
+| 18 | Comets and Shooting Stars (new) | 28–29 (comets and their tails, meteor showers) | When does a comet grow a tail? · Which way does the tail point? · Where do shooting stars come from? · Check: leaving the Sun · Check: thirty-three years |
+| 19 | The Sun Wobbles Too | 11 (centre of mass), 30–31 (exoplanet detection) | Does the Sun stay still? · How can we find a planet we can't see? · What if a planet crosses its star? · Check: which star is heavier? · Check: a star that blinks |
 
 Seasons, planet temperatures, Mars's distance and the habitable zone are in AST101's slides, so this bundle
 covers them. AST221 hides its own versions as beyond its slides.
@@ -80,13 +84,11 @@ of this.
 
 ## AST101 topics with no lesson yet
 
-These are mostly about planets and small bodies (Days 18–29). Many of them suit the simulation well.
+These are mostly about planets (Days 20–29).
 
 | Slide days | Topic | Fit |
 | --- | --- | --- |
-| 12 | Tides, tidal locking, spring and neap tides | Partial: needs a tidal-bulge overlay |
-| 18 | Patterns in the Solar System, nebular theory, frost line | Partial: orderly orbits are real, and the disk needs a what-if |
 | 20–23 | Planet interiors, geology, atmospheres, greenhouse effect, Venus vs Earth | Weak to partial: mostly surface and atmosphere science |
-| 25–27 | Giant planets, rings and shepherd moons | Strong for ring speeds (Kepler III), since the moons are on real orbits |
-| 28–29 | Comets and their tails, meteor showers, Pluto–Charon | Strong: real minor bodies, comet tails and meteor showers are in the sim |
+| 25–27 | Giant planets: interiors, weather and storms | Weak: mostly atmosphere science |
+| 28–29 | Pluto and the dwarf planets | Partial: Pluto and Charon are already in lesson 8 |
 | 32–33 | Transit spectroscopy, exoplanet demographics, the Drake equation | Weak: charts, not 3-D scenes |

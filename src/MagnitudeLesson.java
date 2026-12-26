@@ -281,9 +281,7 @@ final class MagnitudeLesson extends LessonKit {
     }
 
     void ball(LessonStudio.R3 r, double T) {
-        Color col = starColor(T);
-        r.glow(ATOM, 0.46, alpha(col, 120), 0.5);
-        r.sphere(ATOM, 0.24, 36, 72, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+        r.star(ATOM, 0.24, T);
     }
 
     void guided(List<LessonStudio.Step> s) {
@@ -319,6 +317,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .diagram()
                 .enter(() -> { space.run(); java.util.Arrays.fill(taken, false); send(2); })
                 .controls(c -> c.choices("Send a packet of light", LIGHT, () -> light, this::send))
                 .scene((r, hud, t) -> {
@@ -356,6 +355,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); element = 1; starT = starTo = 9600; })
                 .controls(c -> c.choices("Compare with", ELEMENTS, () -> element, k -> element = k))
                 .scene((r, hud, t) -> {
@@ -386,6 +386,7 @@ final class MagnitudeLesson extends LessonKit {
                         """)
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); starT = starTo = 4000; })
                 .controls(c -> c.slider("Star's temperature", Math.log(3500), Math.log(30000), () -> Math.log(starT), x -> starT = starTo = Math.exp(x), x -> String.format("%,.0f K", Math.exp(x))))
                 .scene((r, hud, t) -> {
@@ -410,6 +411,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("How does an atom take light away?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .diagram()
                 .enter(() -> { space.run(); send(1); })
                 .quiz("Why does hydrogen absorb only certain colours?", 1,
                       "Its electron can only be on certain levels. Light is absorbed only if it has exactly the energy for a jump between two of them.",
@@ -425,6 +427,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("How do we know what stars are made of?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); element = 0; })
                 .quiz("What does this tell you about the star?", 0,
                       "Its dark lines are at exactly hydrogen's colours, so there is hydrogen in the star's outer layers.",
@@ -440,6 +443,7 @@ final class MagnitudeLesson extends LessonKit {
                 .reviews("Which stars show hydrogen best?")
                 .unit(AU)
                 .cam(() -> ATOM_CAM)
+                .notToScale()
                 .enter(() -> { space.run(); starT = starTo = 9900; })
                 .quiz("Which star shows the strongest hydrogen lines?", 2,
                       "Near 10,000 K the most atoms have their electron on level 2, ready to absorb visible light.",
@@ -454,8 +458,7 @@ final class MagnitudeLesson extends LessonKit {
                     for (int i = 0; i < 4; i++) {
                         double[] p = add(ATOM, v(0.55 - 0.37 * i, 0, 0));
                         Color col = starColor(T[i]);
-                        r.glow(p, 0.2, alpha(col, 110), 0.5);
-                        r.sphere(p, 0.11, 24, 48, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+                        r.star(p, 0.11, T[i]);
                         r.labelBelow(p, 0.11, n[i], col, 14f);
                     }
                 }));

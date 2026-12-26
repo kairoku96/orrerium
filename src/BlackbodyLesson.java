@@ -118,8 +118,8 @@ final class BlackbodyLesson extends LessonKit {
     void whatIfStar(LessonStudio.R3 r) {
         double[] c = v(starX(), 0, 0);
         Color col = starColor(temp);
-        r.glow(c, radius * 1.9, alpha(col, 110), 0.5);
-        r.sphere(c, radius, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(col, 0.5 + 0.5 * mu));
+        r.star(c, radius, temp);
+        r.sunGlow(v(0, 0, 0), 1);
         r.labelBelow(c, radius, "your star: " + kelvin(temp), col, 14f);
         r.labelBelow(v(0, 0, 0), 1, "the Sun: 5,800 K", SUN_C, 14f);
     }
@@ -369,7 +369,7 @@ final class BlackbodyLesson extends LessonKit {
                     r.polyline(ringOf(out), true, GREEN, 1.8f, false);
                     r.label(v(0, (in + out) / 2, 0), "habitable zone", GREEN, 14f, 0, 0);
                     names(r, 15, "Mercury", "Venus", "Earth", "Mars");
-                    if (starPick > 0) r.dot(v(0, 0, 0), 9 + 4 * radius, starColor(temp), -5);
+                    if (starPick > 0) r.starDot(v(0, 0, 0), 9 + 4 * radius, temp);
                     hud.title(STAR_NAMES[starPick], starColor(temp));
                     hud.row("temperature", kelvin(temp));
                     hud.row("light it gives off", light() < 0.995 ? String.format("%.0f%% of the Sun's", 100 * light()) : light() < 1.01 ? "1 Sun" : String.format("%.0f times the Sun's", light()));
@@ -384,6 +384,7 @@ final class BlackbodyLesson extends LessonKit {
                 .reviews("What does a star's colour tell you?")
                 .unit(AU)
                 .cam(() -> MagnitudeLesson.ATOM_CAM)
+                .notToScale()
                 .enter(() -> { sunOnly(); star(3200, 1); })
                 .quiz("Which one is hotter?", 1,
                       "Blue-white stars are the hottest. Their surfaces can be 10,000 K or more. Orange-red stars are about 3,000 K.",
@@ -394,9 +395,8 @@ final class BlackbodyLesson extends LessonKit {
                 .scene((r, hud, t) -> {
                     double[] a = add(MagnitudeLesson.ATOM, v(0.3, 0, 0)), b = add(MagnitudeLesson.ATOM, v(-0.3, 0, 0));
                     Color red = starColor(3200), blue = starColor(15000);
-                    r.glow(a, 0.36, alpha(red, 110), 0.5); r.glow(b, 0.36, alpha(blue, 110), 0.5);
-                    r.sphere(a, 0.2, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(red, 0.5 + 0.5 * mu));
-                    r.sphere(b, 0.2, 34, 68, (nx, ny, nz, mu) -> LessonStudio.scale(blue, 0.5 + 0.5 * mu));
+                    r.star(a, 0.2, 3200);
+                    r.star(b, 0.2, 15000);
                     r.labelBelow(a, 0.2, "orange-red star", red, 14f);
                     r.labelBelow(b, 0.2, "blue-white star", blue, 14f);
                 }),
@@ -429,7 +429,7 @@ final class BlackbodyLesson extends LessonKit {
     }
 
     double light() { return radius * radius * Math.pow(temp / T_SUN, 4); }
-    void pickStar(int k) { starPick = k; tempTo = STAR[k][0]; radiusTo = STAR[k][1]; }
+    void pickStar(int k) { starPick = k; host.sunShown(k == 0); tempTo = STAR[k][0]; radiusTo = STAR[k][1]; }
     static double[][] ringOf(double q) {
         double[][] p = new double[140][];
         for (int i = 0; i < 140; i++) p[i] = v(q * Math.cos(2 * Math.PI * i / 140), q * Math.sin(2 * Math.PI * i / 140), 0);
