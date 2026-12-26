@@ -43,6 +43,8 @@ final class SkyView {
     interface Host {
         /** The share of the pixels, each way, that a changing picture is to be drawn with now (see {@link Detail}). */
         default double detailScale() { return 1; }
+        /** The GPU to draw the sky with, or null for the CPU. */
+        default GLSphereRenderer gpu() { return null; }
         double simTimeSec();
         void repaint();
         Component component();
@@ -576,20 +578,27 @@ final class SkyView {
                 groundRgb |= clamp8(255 * LinearLight.toSrgb(Math.min(1, (gl + (gs.ground[c] - gl) * sat) * E))) << (16 - 8 * c);
             int groundArgb = groundRgb;
             double eyeRad = Math.toRadians(Math.sqrt(SkyLight.EYE_CELL_DEG2));
-            float[] stars = null, air = null;
-            if (sky != null) {
-                // The air's transmission against sin(altitude).
-                air = new float[1025];
-                for (int i = 0; i < air.length; i++)
-                    air[i] = (float) Math.pow(10, -0.4 * extinction(Math.asin(-1 + 2.0 * i / (air.length - 1))));
+            float[] stars = null, air = sky != null ? airTable() : null;
+            // The GPU, if there is one, does the rest: only the ground is left to lay out here.
+            GLSphereRenderer gpu = (sky != null || !mw) && SkyLight.get() != null && StarCatalog.get() != null && (sky == null || starFilter == null) ? host.gpu() : null;
+            onGpu = gpu != null && gpu.earthSky(new EarthSkyGpu.Shot(W, Hh, bw, bh, concat(camR, camU, camF), eqToEnu(), scale, gs, E, sat,
+                    sky != null ? expo : 0, eyeRad, air, Double.isNaN(limitOverride) ? limGrid : null, limitMag + 1, deltaMin(), t / (365.25 * DAY)));
+            if (onGpu) {
+                java.util.stream.IntStream.range(0, showGround ? bh : 0).parallel().forEach(y -> {
+                    for (int x = 0; x < bw; x++) gpx[y * bw + x] = unprojectUp((x + 0.5) * cw, (y + 0.5) * ch) < 0 ? groundArgb : 0;
+                });
+                onGpu = gpu.takeSky(((java.awt.image.DataBufferInt) bg.getRaster().getDataBuffer()).getData());
+            }
+            if (sky != null && !onGpu) {
                 if (bgStars == null || bgStars.length != W * Hh * 3) bgStars = new float[W * Hh * 3];
                 else java.util.Arrays.fill(bgStars, 0f);
                 stars = bgStars;
                 poolFaintStars(sky, cat, t, stars, expo, eyeRad, sat, air);
             }
-            float[] airT = air;
+            float[] through = air;
             double outline = Math.min(1, expo / (SkyLight.S10 * Math.pow(2, SkyLight.EYE_EV)));
-            java.util.stream.IntStream.range(0, bh).parallel().forEach(y -> {
+            boolean cpu = !onGpu;
+            if (cpu) java.util.stream.IntStream.range(0, bh).parallel().forEach(y -> {
                 double[] s = new double[3], sk = new double[3];
                 for (int x = 0; x < bw; x++) {
                     double px = (x + 0.5) * cw, py = (y + 0.5) * ch;
@@ -607,7 +616,7 @@ final class SkyView {
                         double[] q = Astro.eclToEq(e[0], e[1], e[2]);
                         double kk = 2 / (1 + dot(v, camF));
                         sky.sample(q[0], q[1], q[2], Math.max(eyeRad, cw / (scale * kk)), s);
-                        double tr = airT[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (airT.length - 1))];
+                        double tr = through[(int) Math.round((Math.max(-1, Math.min(1, up)) + 1) / 2 * (through.length - 1))];
                         double lum = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
                         for (int c = 0; c < 3; c++) cells[o + c] += (float) ((lum + (s[c] - lum) * sat) * expo * tr);
                     } else if (mw && cat != null) {     // the outline map, as a fallback
@@ -618,15 +627,50 @@ final class SkyView {
                     }
                 }
             });
-            interpolateCells(cells, bw, bh, cw, ch, stars);
+            if (!onGpu) interpolateCells(cells, bw, bh, cw, ch, stars);
             ground.setRGB(0, 0, bw, bh, gpx, 0, bw);
             bgDrawn++;
             groundSeen = java.util.Arrays.stream(gpx).anyMatch(p -> p != 0);
         }
     }
 
+    private float[] airT;
+    private double airTFor = Double.NaN;
+
+    /** The air's transmission against sin(altitude), from −1 to 1. */
+    private float[] airTable() {
+        if (airT == null || airTFor != airDensity) {
+            float[] a = new float[1025];
+            for (int i = 0; i < a.length; i++)
+                a[i] = (float) Math.pow(10, -0.4 * extinction(Math.asin(-1 + 2.0 * i / (a.length - 1))));
+            airT = a; airTFor = airDensity;
+        }
+        return airT;
+    }
+
+    /** Equatorial J2000 → ENU (rows east, north, up), through the ecliptic and H. */
+    private double[] eqToEnu() {
+        double[] M = new double[9];
+        for (int k = 0; k < 3; k++) {
+            double[] e = Astro.eqToEcl(k == 0 ? 1 : 0, k == 1 ? 1 : 0, k == 2 ? 1 : 0), h = Astro.apply(H, e[0], e[1], e[2]);
+            M[k] = h[0]; M[3 + k] = h[1]; M[6 + k] = h[2];
+        }
+        return M;
+    }
+
+    /** The up component of {@link #unproject}. */
+    private double unprojectUp(double sx, double sy) {
+        double X = (sx - cx) / scale, Y = (cy - sy) / scale, r2 = X * X + Y * Y;
+        return (4 * X * camR[2] + 4 * Y * camU[2] + (4 - r2) * camF[2]) / (4 + r2);
+    }
+
+    private static double[] concat(double[] a, double[] b, double[] c) {
+        return new double[]{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]};
+    }
+
     private final Scaled bgScaled = new Scaled(), groundScaled = new Scaled();
     private int bgDrawn;                   // counts the backgrounds made
+    boolean onGpu;                         // whether the GPU made the last one
 
     /** A W × H layer at the screen's own resolution: scaled once per change, in bands side by side. */
     private final class Scaled {
@@ -635,7 +679,7 @@ final class SkyView {
         private double sx, sy, ox, oy;
         /** Bands of rows the picture is scaled in, and what each holds: a mixture, nothing, or one opaque colour. */
         private static final int BANDS = 16, MIXED = 0, EMPTY = 1, SOLID = 2;
-        private final int[] holds = new int[BANDS];
+        private final int[] holds = new int[BANDS], solid = new int[BANDS];
 
         /** What rows [y0, y1) of {@code src} hold (a layer with alpha; others count as mixed). */
         private static int holds(BufferedImage src, int y0, int y1) {
@@ -683,10 +727,7 @@ final class SkyView {
                     int s1 = Math.max(s0 + 1, Math.min(src.getHeight(), (int) Math.ceil((end - fy) * toSrc) + 2));
                     holds[b] = holds(src, s0, s1);
                     if (holds[b] == EMPTY) return;
-                    if (holds[b] == SOLID) {
-                        java.util.Arrays.fill(((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData(), top * dw, end * dw, src.getRGB(0, s0));
-                        return;
-                    }
+                    if (holds[b] == SOLID) { solid[b] = src.getRGB(0, s0); return; }
                     Graphics2D g = img.createGraphics();
                     g.clipRect(0, top, dw, end - top);
                     g.setComposite(java.awt.AlphaComposite.Clear);
@@ -700,12 +741,15 @@ final class SkyView {
                 });
             }
             g2.setTransform(java.awt.geom.AffineTransform.getTranslateInstance(0, 0));
-            for (int b = 0; b < BANDS; ) {                          // each run of bands that hold something
+            for (int b = 0; b < BANDS; ) {                          // each run of bands that hold the same
                 int from = b;
-                while (b < BANDS && holds[b] != EMPTY) b++;
+                while (b < BANDS && holds[b] == holds[from] && (holds[b] != SOLID || solid[b] == solid[from])) b++;
                 int top = dh * from / BANDS, end = dh * b / BANDS;
-                if (end > top) g2.drawImage(img, x0, y0 + top, x0 + dw, y0 + end, 0, top, dw, end, null);
-                if (b == from) b++;
+                if (end <= top || holds[from] == EMPTY) continue;
+                if (holds[from] == SOLID) {                          // (far quicker than laying a picture on)
+                    g2.setColor(new Color(solid[from]));
+                    g2.fillRect(x0, y0 + top, dw, end - top);
+                } else g2.drawImage(img, x0, y0 + top, x0 + dw, y0 + end, 0, top, dw, end, null);
             }
             g2.setTransform(at);
         }
@@ -728,10 +772,9 @@ final class SkyView {
         double faint = limitMag + 1;
         // Equatorial → camera (right, up, forward) and → ENU (east, north, up), through the
         // ecliptic and H.
-        double[] E = new double[18];
+        double[] E = new double[18], M = eqToEnu();
         for (int k = 0; k < 3; k++) {
-            double[] e = Astro.eqToEcl(k == 0 ? 1 : 0, k == 1 ? 1 : 0, k == 2 ? 1 : 0);
-            double[] h = Astro.apply(H, e[0], e[1], e[2]);
+            double[] h = {M[k], M[3 + k], M[6 + k]};
             E[k] = dot(h, camR); E[3 + k] = dot(h, camU); E[6 + k] = dot(h, camF);
             E[9 + k] = h[2]; E[12 + k] = h[0]; E[15 + k] = h[1];
         }
@@ -937,7 +980,8 @@ final class SkyView {
                 if (s == null) { pen = false; continue; }
                 if (!pen) { p.moveTo(s[0], s[1]); pen = true; } else p.lineTo(s[0], s[1]);
             }
-            g2.draw(p);
+            Rectangle2D b = p.getBounds2D();                 // (one that is out of view costs as much to draw)
+            if (b.getMaxX() > -4 && b.getMaxY() > -4 && b.getMinX() < W + 4 && b.getMinY() < Hh + 4) g2.draw(p);
         }
     }
 
@@ -1282,7 +1326,8 @@ final class SkyView {
                         double t = -(nx * pole[0] + ny * pole[1] + nz * pole[2]) / sP;
                         if (t > 0) {
                             double hx = nx + t * S[0], hy = ny + t * S[1], hz = nz + t * S[2];
-                            int a = ringAlpha(lut, Math.sqrt(hx * hx + hy * hy + hz * hz));
+                            double across = RingSlab.shadowStretch(hx, hy, hz, nx, ny, nz, L[0], L[1], L[2], S[0], S[1], S[2], pole[0], pole[1], pole[2], scale) / scale;
+                            int a = ringMean(Math.sqrt(hx * hx + hy * hy + hz * hz), across) >>> 24;
                             shade *= 1.0 - (a / 255.0) * 0.8;
                         }
                     }
@@ -1309,8 +1354,10 @@ final class SkyView {
                     double hy = u * right[1] + v * up[1] - zR * L[1];
                     double hz = u * right[2] + v * up[2] - zR * L[2];
                     double rad2 = hx * hx + hy * hy + hz * hz, rad = Math.sqrt(rad2);
-                    if (rad >= RING_INNER && rad <= RING_OUTER) {
-                        int lc = lut[(int) ((rad - RING_INNER) / (RING_OUTER - RING_INNER) * (lut.length - 1))];
+                    // Averaged over the pixel, or thin gaps would break up into dots (see RingSlab).
+                    double across = RingSlab.stretch(hx, hy, hz, L[0], L[1], L[2], pole[0], pole[1], pole[2]) / scale;
+                    if (rad + across / 2 >= RING_INNER && rad - across / 2 <= RING_OUTER) {
+                        int lc = ringMean(rad, across);
                         rAlpha = (lc >>> 24) & 0xFF;
                         if (rAlpha > 0) {
                             double rs = ringLight;
@@ -1355,9 +1402,32 @@ final class SkyView {
         return ringLut;
     }
 
-    private static int ringAlpha(int[] lut, double rad) {
-        if (rad < RING_INNER || rad > RING_OUTER) return 0;
-        return (lut[(int) ((rad - RING_INNER) / (RING_OUTER - RING_INNER) * (lut.length - 1))] >>> 24) & 0xFF;
+    private double[] ringSums;             // running sums of the profile: opacity, then colour times opacity
+
+    /** The rings' colour and opacity over a width {@code across} about radius {@code rad} (planet radii). */
+    private int ringMean(double rad, double across) {
+        int n = ringLut.length;
+        if (ringSums == null) {
+            double[] s = new double[4 * (n + 1)];
+            for (int i = 0; i < n; i++) {
+                int c = ringLut[i], a = c >>> 24;
+                s[4 * i + 4] = s[4 * i] + a;
+                for (int k = 0; k < 3; k++) s[4 * i + 5 + k] = s[4 * i + 1 + k] + a * (c >> 16 - 8 * k & 255);
+            }
+            ringSums = s;
+        }
+        double at = (rad - RING_INNER) / (RING_OUTER - RING_INNER) * (n - 1) + 0.5, w = Math.max(1, across / (RING_OUTER - RING_INNER) * (n - 1));
+        double x0 = Math.max(0, Math.min(n, at - w / 2)), x1 = Math.max(0, Math.min(n, at + w / 2));
+        double a = ringSum(x1, 0) - ringSum(x0, 0);
+        if (a <= 0) return 0;
+        int out = Math.min(255, (int) Math.round(a / w)) << 24;
+        for (int k = 0; k < 3; k++) out |= Math.min(255, (int) Math.round((ringSum(x1, k + 1) - ringSum(x0, k + 1)) / a)) << 16 - 8 * k;
+        return out;
+    }
+
+    private double ringSum(double x, int k) {
+        int i = Math.min((int) x, ringLut.length - 1);
+        return ringSums[4 * i + k] + (ringSums[4 * i + 4 + k] - ringSums[4 * i + k]) * (x - i);
     }
 
     /**
@@ -1407,7 +1477,27 @@ final class SkyView {
                 ? o.name.toLowerCase() : null;
         if (key == null) return null;
         if (textures.containsKey(key)) return textures.get(key);
-        Tex t = null;
+        // On screen it loads beside the drawing, which would stop for it: plain until then.
+        if (javax.swing.SwingUtilities.isEventDispatchThread() && !SolarSystemSimulation.SYNC_TEXTURE_LOADS) {
+            if (loading.add(key)) {
+                Thread th = new Thread(() -> {
+                    Tex t = load(key);
+                    javax.swing.SwingUtilities.invokeLater(() -> { textures.put(key, t); host.repaint(); });
+                }, "sky-map-" + key);
+                th.setDaemon(true);
+                th.setPriority(Thread.MIN_PRIORITY);
+                th.start();
+            }
+            return null;
+        }
+        Tex t = load(key);
+        textures.put(key, t);
+        return t;
+    }
+
+    private final java.util.Set<String> loading = new java.util.HashSet<>();
+
+    private static Tex load(String key) {
         try {
             File f = Assets.file("textures/" + key + "_diffuse.jpg");
             if (f.isFile()) {
@@ -1418,11 +1508,10 @@ final class SkyView {
                 g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
                 g.drawImage(src, 0, 0, w, h, null);
                 g.dispose();
-                t = new Tex(w, h, Pixels.argb(s));
+                return new Tex(w, h, Pixels.argb(s));
             }
         } catch (Exception ignored) { }
-        textures.put(key, t);
-        return t;
+        return null;
     }
 
     // ---------------------------------------------------------------- HUD & info

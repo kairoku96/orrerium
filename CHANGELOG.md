@@ -31,10 +31,13 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Scrolling in on Earth now simply brings you closer, as with any other planet; it no longer switches to a street map. The globe that shows a solar eclipse's path is still there.
 - The 3-D view's stars, Milky Way and orbit lines are drawn faster, which makes it much smoother on slower computers.
 - Stand on the Moon opens in about half the time: the shadows start out rough and sharpen shortly after.
+- Looking around in Sky from Earth is faster again, most of all at night on slower computers.
 - An update whose download is interrupted goes on from where it stopped, and the portable Windows version downloads only the files that changed.
 
 ### Fixed
 - The camera can no longer scroll into the Sun, or end up inside a planet or moon when you scroll or turn the view.
+- Saturn's rings, and their shadow on the planet, are smooth: thin gaps are unbroken lines instead of rows of dots.
+- Sky from Earth no longer pauses the first time a planet comes close enough to show its disc.
 - After the computer sleeps and wakes, the 3-D view and Stand on the Moon go on using the graphics card. Before, the 3-D view could stay slow, even after a restart, and the Moon could show only an error.
 
 ## [1.1.0] - 2026-12-15

@@ -270,31 +270,22 @@ final class SkyGpu {
     private int encode, skyTex, outTex, skyFbo, outFbo, noLand, pack, packed;
     private int pw, ph;
 
+    int milky() { return milky; }
+    /** The buffer of Tycho-2 stars, brightest first: direction and light, 6 floats each. */
+    int tycho() { return buf[0]; }
+    float pointMost() { return pointMost; }
+
     /**
      * Draw all of {@code s} encoded for display ({@link SkyLight#draw}) and set off its reading back,
      * without waiting for either: {@link #take} does.
      */
     void picture(GL2 gl, Shot s, double years, Away away) {
         size(gl, s.w, s.h);
+        target(gl, s.w, s.h);
         if (encode == 0) {
             encode = MoonTerrainRenderer.program(gl, PLAIN_V, ENCODE_F, "aCorner");
-            int[] n = new int[2];
-            gl.glGenFramebuffers(2, n, 0); skyFbo = n[0]; outFbo = n[1];
-            gl.glGenBuffers(1, n, 0); pack = n[0];
             noLand = texture(gl, GL.GL_NEAREST, GL.GL_NEAREST, GL.GL_CLAMP_TO_EDGE);
             gl.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, 1, 1, 0, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, Buffers.newDirectByteBuffer(4));
-            skyTex = texture(gl, GL.GL_NEAREST, GL.GL_NEAREST, GL.GL_CLAMP_TO_EDGE);
-            outTex = texture(gl, GL.GL_NEAREST, GL.GL_NEAREST, GL.GL_CLAMP_TO_EDGE);
-        }
-        if (s.w != pw || s.h != ph) {
-            for (int i = 0; i < 2; i++) {
-                gl.glBindTexture(GL.GL_TEXTURE_2D, i == 0 ? skyTex : outTex);
-                gl.glTexImage2D(GL.GL_TEXTURE_2D, 0, i == 0 ? GL.GL_RGBA16F : GL.GL_RGBA8, s.w, s.h, 0, GL.GL_RGBA, i == 0 ? GL.GL_FLOAT : GL.GL_UNSIGNED_BYTE, null);
-                gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, i == 0 ? skyFbo : outFbo);
-                gl.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, i == 0 ? skyTex : outTex, 0);
-                complete(gl);
-            }
-            pw = s.w; ph = s.h;
         }
         gl.glDisable(GL.GL_DEPTH_TEST);
         gl.glDisable(GL.GL_SCISSOR_TEST);
@@ -307,11 +298,37 @@ final class SkyGpu {
         milkyWay(gl, s, skyFbo);
         stars(gl, s, years, away, noLand, new double[0]);
         gl.glDisable(GL.GL_BLEND);
+        show(gl, encode, p -> unit(gl, p, "uSky", 1, skyTex));
+    }
+
+    /** Make the picture's textures, of w × h pixels. */
+    void target(GL2 gl, int w, int h) {
+        if (skyFbo == 0) {
+            int[] n = new int[2];
+            gl.glGenFramebuffers(2, n, 0); skyFbo = n[0]; outFbo = n[1];
+            gl.glGenBuffers(1, n, 0); pack = n[0];
+            skyTex = texture(gl, GL.GL_NEAREST, GL.GL_NEAREST, GL.GL_CLAMP_TO_EDGE);
+            outTex = texture(gl, GL.GL_NEAREST, GL.GL_NEAREST, GL.GL_CLAMP_TO_EDGE);
+        }
+        if (w == pw && h == ph) return;
+        for (int i = 0; i < 2; i++) {
+            gl.glBindTexture(GL.GL_TEXTURE_2D, i == 0 ? skyTex : outTex);
+            gl.glTexImage2D(GL.GL_TEXTURE_2D, 0, i == 0 ? GL.GL_RGBA16F : GL.GL_RGBA8, w, h, 0, GL.GL_RGBA, i == 0 ? GL.GL_FLOAT : GL.GL_UNSIGNED_BYTE, null);
+            gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, i == 0 ? skyFbo : outFbo);
+            gl.glFramebufferTexture2D(GL.GL_FRAMEBUFFER, GL.GL_COLOR_ATTACHMENT0, GL.GL_TEXTURE_2D, i == 0 ? skyTex : outTex, 0);
+            complete(gl);
+        }
+        pw = w; ph = h;
+    }
+
+    /** Draw the picture with {@code program}, given the display's noise and what {@code inputs} binds (from unit 1), and set off its reading back. */
+    void show(GL2 gl, int program, java.util.function.IntConsumer inputs) {
         gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, outFbo);
-        gl.glUseProgram(encode);
-        unit(gl, encode, "uSky", 0, skyTex);
-        unit(gl, encode, "uNoise", 1, noise);
-        gl.glUniform2f(at(gl, encode, "uSize"), w, h);
+        gl.glViewport(0, 0, w, h);
+        gl.glUseProgram(program);
+        unit(gl, program, "uNoise", 0, noise);
+        inputs.accept(program);
+        gl.glUniform2f(at(gl, program, "uSize"), w, h);
         rectangle(gl);
         gl.glUseProgram(0);
         gl.glActiveTexture(GL.GL_TEXTURE0);
@@ -358,7 +375,7 @@ final class SkyGpu {
 
     private static final String TO_CLIP = "vec4 clip(vec2 p){ return vec4(2.0*p/uSize - 1.0, 0.0, 1.0); }\n";
 
-    private static final String PLAIN_V = "#version 120\nattribute vec2 aCorner;\nvoid main(){ gl_Position = vec4(aCorner, 0.0, 1.0); }\n";
+    static final String PLAIN_V = "#version 120\nattribute vec2 aCorner;\nvoid main(){ gl_Position = vec4(aCorner, 0.0, 1.0); }\n";
 
     /** {@link SkyLight}'s diffuse light at the nodes of a grid, a texel each; its map is looked up here, where any level can be asked for. */
     private static final String DIFFUSE_V = """

@@ -360,6 +360,19 @@ final class GLSphereRenderer implements GLEventListener {
         });
     }
 
+    private EarthSkyGpu earthSky;
+
+    /** The same for the sky from Earth's surface; also false if this one picture is beyond the GPU. */
+    boolean earthSky(EarthSkyGpu.Shot s) {
+        boolean[] can = new boolean[1];
+        return skyWork(gl -> {
+            if (sky == null) sky = new SkyGpu(gl);
+            if (earthSky == null) earthSky = new EarthSkyGpu(gl, sky);
+            if (can[0] = earthSky.can(s)) earthSky.picture(gl, s);
+            gl.glFlush();
+        }) && can[0];
+    }
+
     /** Wait for the picture {@link #sky} set off and copy it into {@code out} (packed RGB); false if it failed. */
     boolean takeSky(int[] out) {
         boolean ok = skyWork(gl -> sky.take(gl, out));
@@ -1425,14 +1438,22 @@ final class GLSphereRenderer implements GLEventListener {
         "  return mu0/(mu0 - mu)*exp(-x)*(exp(d) - 1.0);\n" +
         "}\n" +
         // Sunlight the rings let through to the point N (mirror of ringShadow): e^(-tau/mu0) where the
-        // ray toward the Sun crosses the ring slab, the profile's texel taken unfiltered.
+        // ray toward the Sun crosses the ring slab, averaged over the pixel (its fine lines would break up).
         "float ringShadow(vec3 N){\n" +
         "  float tt = -dot(N, uPole)/uLDotPole;\n" +
         "  if (tt <= 0.0) return 1.0;\n" +
         "  float hr = length(N + tt*uL);\n" +
-        "  if (hr < uRingIn || hr > uRingOut) return 1.0;\n" +
-        "  float a = texture2D(uRingTex, vec2((floor((hr - uRingIn)*uRingScale) + 0.5)/uRingN, 0.5)).a;\n" +
-        "  return exp(-ringTau(a)/uMu0);\n" +
+        "  float wide = min(length(vec2(dFdx(hr), dFdy(hr))), 4.0*(uRingOut - uRingIn)), sum = 0.0;\n" +
+        "  float n = clamp(ceil(wide*uRingScale), 1.0, %d.0);\n".formatted(RingSlab.TAPS) +
+        "  if (n < 1.5) wide = 0.0;\n" +
+        "  if (hr + 0.5*wide < uRingIn || hr - 0.5*wide > uRingOut) return 1.0;\n" +
+        "  for (int i = 0; i < %d; i++){\n".formatted(RingSlab.TAPS) +
+        "    if (float(i) >= n) break;\n" +
+        "    float at = hr + wide*((float(i) + 0.5)/n - 0.5);\n" +
+        "    if (at < uRingIn || at > uRingOut) sum += 1.0;\n" +
+        "    else sum += exp(-ringTau(texture2D(uRingTex, vec2(((at - uRingIn)*uRingScale + 0.5)/uRingN, 0.5)).a)/uMu0);\n" +
+        "  }\n" +
+        "  return sum/n;\n" +
         "}\n" +
         // Mirror of SolarSystemSimulation.eclipseFactor: the Sun is an extended disc, so the
         // shadow is 1 - (fraction of the Sun's disc the occluder covers).
@@ -1744,19 +1765,25 @@ final class GLSphereRenderer implements GLEventListener {
         "    }\n" +
         "    vec4 Rg = vec4(0.0);\n" +
         "    float rr = length(q);\n" +
-        "    if (hit && rr >= uRingIn && rr <= uRingOut){\n" +
-        "      vec4 lc = texture2D(uRingTex, vec2(((rr - uRingIn)*uRingScale + 0.5)/uRingN, 0.5));\n" +
-        "      if (lc.a > 0.0){\n" +
+        // A pixel can cover many of the profile's samples: their light and opacity are averaged over
+        // it (mirror of RingSlab), or a thin gap would break up into dots.
+        "    float wide = length(vec2(dFdx(rr), dFdy(rr)));\n" +
+        "    float n = clamp(ceil(wide*uRingScale), 1.0, %d.0);\n".formatted(RingSlab.TAPS) +
+        "    if (n < 1.5) wide = 0.0;\n" +
+        "    if (hit && rr + 0.5*wide >= uRingIn && rr - 0.5*wide <= uRingOut){\n" +
+        "      for (int i = 0; i < %d; i++){\n".formatted(RingSlab.TAPS) +
+        "        if (float(i) >= n) break;\n" +
+        "        float at = rr + wide*((float(i) + 0.5)/n - 0.5);\n" +
+        "        if (at < uRingIn || at > uRingOut) continue;\n" +
+        "        vec4 lc = texture2D(uRingTex, vec2(((at - uRingIn)*uRingScale + 0.5)/uRingN, 0.5));\n" +
         "        float tau = ringTau(lc.a);\n" +
         "        float ra = 1.0 - exp(-tau/rmu);\n" +   // opacity along the line of sight
-        "        float rshade = 1.0;\n" +
-        "        if (uEmissive == 0){\n" +
-        "          rshade = uRefShade*ringReflect(tau, uMu0, rmu, rLit);\n" +
-        "          float bb = dot(q, uL), disc = bb*bb - (dot(q, q) - 1.0);\n" +
-        "          if (disc > 0.0 && bb < 0.0) rshade *= uRingFill;\n" +   // in the planet's shadow
-        "        }\n" +
-        "        Rg = vec4(lc.rgb*(rshade*ra*uPre*uIrr), ra);\n" +
+        "        Rg += vec4(lc.rgb*(uEmissive == 0 ? uRefShade*ringReflect(tau, uMu0, rmu, rLit) : 1.0)*ra, ra);\n" +
         "      }\n" +
+        "      Rg /= n;\n" +
+        "      float bb = dot(q, uL), disc = bb*bb - (dot(q, q) - 1.0);\n" +
+        "      if (uEmissive == 0 && disc > 0.0 && bb < 0.0) Rg.rgb *= uRingFill;\n" +   // in the planet's shadow
+        "      Rg.rgb *= uPre*uIrr;\n" +
         "    }\n" +
         "    S = zS >= zR ? S + Rg*(1.0 - S.a) : Rg + S*(1.0 - Rg.a);\n" +
         "  }\n" +

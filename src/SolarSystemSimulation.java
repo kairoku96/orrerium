@@ -1116,6 +1116,7 @@ public class SolarSystemSimulation extends JPanel
         if (skyView == null) {
             skyView = new SkyView(new SkyView.Host() {
                 public double detailScale() { return SolarSystemSimulation.this.detailScale(); }
+                public GLSphereRenderer gpu() { return readyGpu(); }
                 public double simTimeSec() { return simTimeSec; }
                 public void repaint() { SolarSystemSimulation.this.repaint(); }
                 public Component component() { return SolarSystemSimulation.this; }
@@ -2412,12 +2413,7 @@ public class SolarSystemSimulation extends JPanel
         gpuFrame = null;
         gpuSky = null;
         cpuFrame = null;
-        GLSphereRenderer r = gpuSpheres ? gpuRenderer() : null;
-        if (r != null && r.skyLost()) {              // there may be no body in view to find it out
-            loseGpu("the sky could not be drawn");
-            r = gpuRenderer();
-        }
-        if (r != null && !r.isAvailable()) r = null;
+        GLSphereRenderer r = readyGpu();
         if (r == null && detailScale() == 1) return screen;
         AffineTransform at = screen.getTransform();
         if (at.getShearX() != 0 || at.getShearY() != 0 || at.getScaleX() <= 0 || at.getScaleY() <= 0) return screen;
@@ -3619,6 +3615,16 @@ public class SolarSystemSimulation extends JPanel
         double years = s.away == null ? simTimeSec / (365.25 * DAY) : starYears();
         SkyGpu.Away away = s.away == null ? null : SkyLight.get().away(cat, years, StarSpace.get(), s.away, alien != null, s.body, alienLeft);
         if (gpuFrame.gl().sky(SkyGpu.Shot.of(s.w, s.h, s.view, s.scale, !skyCamera, s.px), years, away)) skyComing = s;
+    }
+
+    /** The GPU's renderer, made again if its context was lost, or null when the CPU draws. */
+    private GLSphereRenderer readyGpu() {
+        GLSphereRenderer r = gpuSpheres ? gpuRenderer() : null;
+        if (r != null && r.skyLost()) {              // there may be no body in view to find it out
+            loseGpu("the sky could not be drawn");
+            r = gpuRenderer();
+        }
+        return r != null && r.isAvailable() ? r : null;
     }
 
     /** Paint the sky from the cache above (drawn with the very operations a frame would do). */
@@ -6916,7 +6922,7 @@ public class SolarSystemSimulation extends JPanel
         return t;
     });
     /** Head-less renders and benchmarks load full-resolution maps at once, so their frames don't depend on timing. */
-    private static final boolean SYNC_TEXTURE_LOADS = System.getProperty("sss.shot") != null
+    static final boolean SYNC_TEXTURE_LOADS = System.getProperty("sss.shot") != null
             || System.getProperty("sss.bench") != null || System.getProperty("sss.lessonshot") != null
             || System.getProperty("sss.missionshot") != null || System.getProperty("sss.cine") != null;
     // Spheres and Saturn's rings are shaded straight onto the screen's pixels (see SphereRaster),
@@ -8385,6 +8391,8 @@ public class SolarSystemSimulation extends JPanel
             sunThrough[a] = Math.exp(-ringTau(a) / mu0);
         }
 
+        final double[] sunSums = ringShadow ? RingSlab.lightSums(lut, sunThrough) : null;
+
         TexLevel t = texLevel("saturn", rad * lens.nadirGain());
         final int[] tex = t.px(); final int tw = t.w(), th = t.h();
         int[] out = SphereRaster.raster(win.rw, win.rh);
@@ -8395,6 +8403,8 @@ public class SolarSystemSimulation extends JPanel
         final double kEye = lens.k;
         final double ringScale = (lutN - 1) / (RING_OUTER - RING_INNER);
 
+        final RingSlab slab = ringPlane ? new RingSlab(lut, mu0, persp ? mu - RING_OUTER / kEye : mu, persp ? mu + RING_OUTER / kEye : mu, litSide, refShade) : null;
+
         final double E = viewExposure() * irr;           // all of Saturn's light is sunlight
         final boolean meterOn = metering;
         parallelRows(0, win.rh, win.rw, (y0, y1) -> {
@@ -8402,6 +8412,7 @@ public class SolarSystemSimulation extends JPanel
             final double[] gr = new double[4], sky = new double[4], ts = new double[4], es = new double[4];
             final double[] ray = new double[6], lq = new double[2], ft = new double[4];
             final float[] DEC = LinearLight.DECODE;
+            final RingSlab.Mean mean = new RingSlab.Mean();
             for (int iy = y0; iy < y1; iy++) {
                 double y0r = -(win.py(iy) - win.cy) * invRy;
                 int rowBase = iy * stride;
@@ -8424,7 +8435,7 @@ public class SolarSystemSimulation extends JPanel
                         else air.air(b, muv, x * lsx + y * lsy, Math.abs(x * lsy - y * lsx), gr, sky);
                         if (!persp && b > 1) { nx /= b; ny /= b; }
                         // The rings' shadow falls on the gas over the deck as on the deck itself.
-                        double shade = ringShadow ? ringShadow(nx, ny, nz, lx, ly, lz, pX, pY, pZ, lDotPole, lut, ringScale, sunThrough) : 1;
+                        double shade = ringShadow ? ringShadow(nx, ny, nz, lx, ly, lz, pX, pY, pZ, lDotPole, persp ? ray : null, ringScale, rad, sunSums) : 1;
                         double R = sky[0] * shade, G = sky[1] * shade, B = sky[2] * shade;
                         if (gr[0] > 0 || gr[1] > 0 || gr[2] > 0) {
                             double lat = SphereRaster.asin(nx * pX + ny * pY + nz * pZ);
@@ -8467,7 +8478,7 @@ public class SolarSystemSimulation extends JPanel
                                 // Lambert in linear light: Saturn's measured Minnaert k is ≈ 1.
                                 double d = nx * lx + ny * ly + nz * lz; if (d < 0) d = 0;
                                 double shade = d;
-                                if (ringShadow) shade *= ringShadow(nx, ny, nz, lx, ly, lz, pX, pY, pZ, lDotPole, lut, ringScale, sunThrough);
+                                if (ringShadow) shade *= ringShadow(nx, ny, nz, lx, ly, lz, pX, pY, pZ, lDotPole, persp ? ray : null, ringScale, rad, sunSums);
                                 if (meterOn) {
                                     double Y = shade * lum(rgb) * sCov / 255.0;
                                     sumL += Y; sumL2 += Y * Y; sumL3 += Y * Y * Y;
@@ -8499,7 +8510,23 @@ public class SolarSystemSimulation extends JPanel
                     if (hit) {
                         double mag2 = qx * qx + qy * qy + qz * qz;
                         double rr = Math.sqrt(mag2);
-                        if (rr >= RING_INNER && rr <= RING_OUTER) {
+                        // The width of the pixel across the rings, in the profile's samples (see RingSlab).
+                        double wide = rr < 0.9 * RING_INNER || rr > 1.1 * RING_OUTER ? 0 : ringScale / rad * (persp
+                                ? -zR * lens.tanA * Math.abs(ray[5]) * RingSlab.stretch(qx, qy, qz, ray[3], ray[4], ray[5], pX, pY, pZ)
+                                : RingSlab.stretch(qx, qy, qz, 0, 0, 1, pX, pY, pZ));
+                        if (wide > 1 && !emissive) {
+                            slab.mean((rr - RING_INNER) * ringScale, wide, rmu, mean);
+                            rA = (int) Math.round(255 * mean.alpha);
+                            if (rA > 0) {
+                                double k = 1 / mean.alpha, bb = qx * lx + qy * ly + qz * lz;
+                                if (bb * bb - (mag2 - 1.0) > 0 && bb < 0) k *= RING_SHADOW_FILL;
+                                if (meterOn) {
+                                    double Y = (0.2126 * mean.r + 0.7152 * mean.g + 0.0722 * mean.b) * k * rA / 255.0;
+                                    sumL += Y; sumL2 += Y * Y; sumL3 += Y * Y * Y;
+                                }
+                                rColor = LinearLight.encodeRGB(mean.r * k * E, mean.g * k * E, mean.b * k * E);
+                            }
+                        } else if (rr >= RING_INNER && rr <= RING_OUTER) {
                             // Linear between the profile's samples, so the ringlets stay smooth up close.
                             double f = (rr - RING_INNER) * ringScale;
                             int i0 = (int) f, i1 = Math.min(lutN - 1, i0 + 1);
@@ -8568,9 +8595,11 @@ public class SolarSystemSimulation extends JPanel
         final boolean persp = lens.persp();
         final double k = lens.k, ix = 1.0 / radX, iy = 1.0 / radY;
         final int lutN = lut.length;
-        final double ringScale = (lutN - 1) / (RING_OUTER - RING_INNER);
+        final double ringScale = (lutN - 1) / (RING_OUTER - RING_INNER), radPx = 0.5 * (radX + radY);
+        final RingSlab slab = new RingSlab(lut, 1, persp ? mu - RING_OUTER / k : mu, persp ? mu + RING_OUTER / k : mu, true, 1);
         parallelRows(ya, yb, xb - xa, (y0, y1) -> {
             double[] ray = new double[6], lq = new double[2];
+            RingSlab.Mean mean = new RingSlab.Mean();
             for (int y = y0; y < y1; y++) {
                 int row = y * w;
                 double ny0 = -(y + 0.5 - win.cy) * iy;
@@ -8579,7 +8608,7 @@ public class SolarSystemSimulation extends JPanel
                     if (p == 0) continue;
                     double nx = (x + 0.5 - win.cx) * ix, ny = ny0;
                     if (lens.exact) { lens.local(nx, ny, lq); nx = lq[0]; ny = lq[1]; }
-                    double qx = nx, qy = ny, qz, rmu = mu;
+                    double qx = nx, qy = ny, qz, rmu = mu, wide = ringScale / radPx;
                     if (persp) {
                         lens.ray(nx, ny, ray);
                         double dn = -(pX * ray[3] + pY * ray[4] + pZ * ray[5]);
@@ -8588,16 +8617,22 @@ public class SolarSystemSimulation extends JPanel
                         if (tr <= 0) continue;
                         qx = -tr * ray[3]; qy = -tr * ray[4]; qz = k - tr * ray[5];
                         rmu = Math.max(1e-3, Math.abs(dn));
+                        wide *= tr * lens.tanA * Math.abs(ray[5]) * RingSlab.stretch(qx, qy, qz, ray[3], ray[4], ray[5], pX, pY, pZ);
                     } else {
                         qz = -(nx * pX + ny * pY) / pZ;
+                        wide *= RingSlab.stretch(qx, qy, qz, 0, 0, 1, pX, pY, pZ);
                     }
-                    double rr = Math.sqrt(qx * qx + qy * qy + qz * qz);
-                    if (rr < RING_INNER || rr > RING_OUTER) continue;
+                    double rr = Math.sqrt(qx * qx + qy * qy + qz * qz), ra;
                     double fr = (rr - RING_INNER) * ringScale;
-                    int i0 = (int) fr, i1 = Math.min(lutN - 1, i0 + 1);
-                    int a0 = (lerpARGB(lut[i0], lut[i1], fr - i0) >>> 24) & 0xFF;
-                    if (a0 == 0) continue;
-                    double ra = 1 - Math.exp(-ringTau(a0) / rmu);
+                    if (wide > 1) {
+                        slab.mean(fr, wide, rmu, mean);
+                        ra = mean.alpha;
+                    } else {
+                        if (rr < RING_INNER || rr > RING_OUTER) continue;
+                        int i0 = (int) fr, i1 = Math.min(lutN - 1, i0 + 1);
+                        ra = 1 - Math.exp(-ringTau((lerpARGB(lut[i0], lut[i1], fr - i0) >>> 24) & 0xFF) / rmu);
+                    }
+                    if (ra == 0) continue;
                     int kk = (int) ((1 - ra) * 256);
                     int rb = (((p & 0x00FF00FF) * kk) >>> 8) & 0x00FF00FF;
                     int ag = (((p >>> 8) & 0x00FF00FF) * kk) & 0xFF00FF00;
@@ -8609,18 +8644,19 @@ public class SolarSystemSimulation extends JPanel
 
     /**
      * The share of sunlight the rings let through to Saturn's point n (view frame, planet radii)
-     * along the Sun's direction l: e^(−τ/μ0) where that ray crosses the ring slab, else 1.
+     * along the Sun's direction l: e^(−τ/μ0) where that ray crosses the ring slab, else 1, averaged
+     * over a pixel of a disc {@code rad} px in radius ({@code ray}: its line of sight, or null for straight on).
      */
     private static double ringShadow(double nx, double ny, double nz, double lx, double ly, double lz,
                                      double pX, double pY, double pZ, double lDotPole,
-                                     int[] lut, double ringScale, double[] sunThrough) {
+                                     double[] ray, double ringScale, double rad, double[] sunSums) {
         double tt = -(nx * pX + ny * pY + nz * pZ) / lDotPole;
         if (tt <= 0) return 1;
         double hx = nx + tt * lx, hy = ny + tt * ly, hz = nz + tt * lz;
         double hr = Math.sqrt(hx * hx + hy * hy + hz * hz);
-        if (hr < RING_INNER || hr > RING_OUTER) return 1;
-        int a = (lut[(int) ((hr - RING_INNER) * ringScale)] >>> 24) & 0xFF;
-        return sunThrough[a];                    // sunlight crossing the ring slab obliquely
+        double wide = ringScale / rad * (ray == null ? RingSlab.shadowStretch(hx, hy, hz, nx, ny, nz, 0, 0, 1, lx, ly, lz, pX, pY, pZ, rad)
+                : RingSlab.shadowStretch(hx, hy, hz, nx, ny, nz, ray[3], ray[4], ray[5], lx, ly, lz, pX, pY, pZ, rad));
+        return RingSlab.light(sunSums, (hr - RING_INNER) * ringScale, wide);    // over the pixel, or its fine lines would break up
     }
 
     /** Linear-light fill of the rings inside Saturn's shadow: 0.04 of a display code, as before. */
