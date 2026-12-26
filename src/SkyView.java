@@ -188,8 +188,7 @@ final class SkyView {
         moon.dir = unit(gm);
         double[] moonHelio = {E[0] + mg[0], E[1] + mg[1], E[2] + mg[2]};
         setPhase(moon, moonHelio);
-        double ip = Math.toDegrees(moon.phaseAngle);
-        moon.mag = -12.73 + 0.026 * ip + 4e-9 * Math.pow(ip, 4) + 5 * Math.log10(moon.distAU * AU_KM / 384_400.0);
+        moon.mag = -12.73 + moonPhaseMag(moon.phaseAngle) + 5 * Math.log10(moon.distAU * AU_KM / 384_400.0);
         // In a lunar eclipse it fades by the light Earth's shadow takes from its disc.
         if (!probing) moon.shadow = EarthShadow.on(km(mg), new double[]{-E[0] * AU_KM, -E[1] * AU_KM, -E[2] * AU_KM}, beta, moon.dir);
         if (moon.shadow != null) moon.mag -= 2.5 * Math.log10(moon.shadow.share);
@@ -1240,6 +1239,8 @@ final class SkyView {
      * and down to a hundred-thousandth of sunlight, too little for the picture's 8-bit codes, so it
      * is kept apart until the exposure is set ({@link #eclipseGain}).
      *
+     * <p>Earth lights the rest of the Moon ({@link #earthlight}); that, too, is kept apart.
+     *
      * <p>The air between us and the body dims it and adds its own light ({@link #seeThroughAir}).
      */
     private void drawSphere(Graphics2D g2, Obj o, double x, double y, double r, double[][] axes) {
@@ -1264,13 +1265,21 @@ final class SkyView {
         int size = Math.min(2 * n + 1, 2400);
         double scale = (size - 1) / 2.0 / (r * half) * r;    // px per planet radius (≈ r, capped)
         BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+        // A small crescent is thinner than a pixel: draw it finer, and take the mean light of each pixel.
+        int fine = showAtmosphere && o.shadow == null && o.phaseAngle > Math.PI / 2 && size < 100 ? 4 : 1;
+        size *= fine;
+        scale *= fine;
         int[] px = new int[size * size];
         float[] sunlight = o.shadow == null ? null : new float[size * size * 3];   // of full sunlight, at each pixel
         double[] sl = new double[3];
-        double ambient = o.name.equals("Moon") ? 0.025 : 0.0;   // earthshine on the Moon's night side
+        boolean isMoon = o.name.equals("Moon");
+        int[] ground = isMoon && showAtmosphere ? new int[size * size] : null;     // the map's colours, for earthshine
+        double groundLum = 0;                                // their luminance, summed
+        int groundN = 0;
+        double ambient = isMoon && !showAtmosphere ? 0.025 : 0.0;   // with no air: a hint of earthshine
         // Exposure: the albedo map is dim grey, but the sunlit Moon against a night sky is about
         // the brightest thing a display can show — expose it up (channels clamp at white).
-        double gain = o.name.equals("Moon") ? 1.8 : 1.0;
+        double gain = isMoon ? 1.8 : 1.0;
         double c0 = (size - 1) / 2.0;
         // Ring brightness: the optically thick A/B rings stay bright on their sunlit face until
         // the Sun is within a few degrees of the ring plane (then fade to the crossing); the face
@@ -1300,7 +1309,7 @@ final class SkyView {
                         o.shadow.at(nx, ny, nz, sl);
                         for (int c = 0; c < 3; c++) sunlight[(j * size + i) * 3 + c] = (float) sl[c];
                     }
-                    double shade = Math.min(1, ambient + lit * (0.6 + 0.4 * Math.pow(w, 0.3))) * gain;
+                    double shade = Math.min(1, ambient + shade(lit, w)) * gain;
                     if (lut != null && lit > 0 && Math.abs(sP) > 1e-6) {
                         // Ring shadow: follow the ray toward the Sun to the ring plane.
                         double t = -(nx * pole[0] + ny * pole[1] + nz * pole[2]) / sP;
@@ -1318,6 +1327,11 @@ final class SkyView {
                         double bz = R[2] * e[0] + R[5] * e[1] + R[8] * e[2];
                         double lon = Math.atan2(by, bx), lat = Math.asin(clamp(bz));
                         base = tex.sample(0.5 + lon / (2 * Math.PI), 0.5 - lat / Math.PI);
+                    }
+                    if (ground != null) {
+                        ground[j * size + i] = 0xFF000000 | base;
+                        for (int c = 0; c < 3; c++) groundLum += LUM[c] * LinearLight.DECODE[base >> (16 - 8 * c) & 0xFF];
+                        groundN++;
                     }
                     double edge = Math.min(1, (1 - Math.sqrt(q)) * scale * 1.5 + 0.2);   // anti-aliased limb
                     sAlpha = (int) (255 * Math.min(1, edge));
@@ -1372,15 +1386,27 @@ final class SkyView {
                 }
             }
         }
-        int left = (int) Math.round(x - c0), top = (int) Math.round(y - c0);
+        double spread = 1;                                   // how much dimmer the crescent is for being spread over whole pixels
+        if (fine > 1) {
+            size /= fine;
+            double sharp = brightness(px);
+            px = shrink(px, size, fine);
+            ground = shrink(ground, size, fine);
+            double soft = brightness(px);
+            if (soft > 0) spread = sharp / soft;
+        }
+        int left = (int) Math.round(x - (size - 1) / 2.0), top = (int) Math.round(y - (size - 1) / 2.0);
         // The pixels' mean I/F, from the magnitude: irradiance (Sun at 1 AU = 1) = Σ I/F · dΩ / π.
         double angR = Math.asin(Math.min(1, o.radiusKm / (o.distAU * AU_KM))), px1 = angR / scale;
-        double irr = Math.pow(10, -0.4 * (o.mag + 26.74)), eye = crescentGain(o.phaseAngle);
+        double irr = Math.pow(10, -0.4 * (o.mag + 26.74)), eye = crescentGain(o.phaseAngle) * spread;
+        double[] earthlight = ground == null ? null : earthlight(o, angR, irr, groundLum / groundN);
+        if (isMoon && o.phaseAngle > MOON_LAW_END)
+            irr *= LinearLight.lambertPhase(o.phaseAngle) / LinearLight.lambertPhase(MOON_LAW_END) * Math.pow(10, 0.4 * (moonPhaseMag(o.phaseAngle) - moonPhaseMag(MOON_LAW_END)));
         if (sunlight != null) {
             irr /= o.shadow.share;                           // the picture is of the Moon in full sunlight
             eye *= eclipseGain(irr / (angR * angR), left2 / left1 / (full2 / light));
         }
-        if (showAtmosphere) seeThroughAir(px, sunlight, size, left, top, o, Math.PI * irr / (light * px1 * px1), eye);
+        if (showAtmosphere) seeThroughAir(px, sunlight, ground, earthlight, size, left, top, o, light > 0 ? Math.PI * irr / (light * px1 * px1) : 0, eye);
         else if (sunlight != null) {
             for (int k = 0; k < px.length; k++) {
                 int out = px[k] >>> 24;
@@ -1392,16 +1418,89 @@ final class SkyView {
         g2.drawImage(img, left, top, null);
     }
 
+    /** The luminance of a picture's bright parts: its mean over the light that comes from them. */
+    private static double brightness(int[] px) {
+        double sum = 0, sum2 = 0;
+        for (int p : px) {
+            double l = 0;
+            for (int c = 0; c < 3; c++) l += LUM[c] * LinearLight.DECODE[p >> (16 - 8 * c) & 0xFF];
+            l *= (p >>> 24) / 255.0;
+            sum += l;
+            sum2 += l * l;
+        }
+        return sum > 0 ? sum2 / sum : 0;
+    }
+
+    /** An ARGB picture {@code by} times smaller, {@code size} pixels a side, each the mean light of those it covers. */
+    private static int[] shrink(int[] px, int size, int by) {
+        if (px == null) return null;
+        int[] small = new int[size * size];
+        for (int k = 0; k < small.length; k++) {
+            double a = 0;
+            double[] sum = new double[3];
+            for (int m = 0; m < by * by; m++) {
+                int p = px[(k / size * by + m / by) * size * by + k % size * by + m % by];
+                a += p >>> 24;
+                for (int c = 0; c < 3; c++) sum[c] += (p >>> 24) * LinearLight.DECODE[p >> (16 - 8 * c) & 0xFF];
+            }
+            if (a == 0) continue;
+            small[k] = (int) (a / (by * by) + 0.5);
+            for (int c = 0; c < 3; c++) small[k] = small[k] << 8 | LinearLight.toCode(sum[c] / a);
+        }
+        return small;
+    }
+
     /**
      * How much more exposure a crescent's own needs than a half or full disc's, at phase angle
-     * {@code g}: the Sun stands sin g high over its brightest point, the limb. At most
-     * {@link #CRESCENT_GAIN_MAX}, reached 27° from new, or the earthlit side of a thinner Moon
-     * would outshine the sky of a total eclipse (it is about a third as bright).
+     * {@code g}. However thin it is, its brightest point shows as bright as a half disc's, unless
+     * the sky's own exposure is lower.
      */
     private static double crescentGain(double g) {
-        return g <= Math.PI / 2 ? 1 : Math.min(CRESCENT_GAIN_MAX, 1 / LinearLight.toLinear(Math.sin(g)));
+        return g <= Math.PI / 2 ? 1 : LinearLight.toLinear(brightest(Math.PI / 2)) / LinearLight.toLinear(brightest(g));
     }
-    private static final double CRESCENT_GAIN_MAX = 6;
+
+    /** The shade of the brightest point of a disc at phase angle {@code g}, a quarter turn or more: it lies {@code a} in from the limb, under a Sun π − g − a high. */
+    private static double brightest(double g) {
+        double max = 0;
+        for (int k = 0; k < 64; k++) {
+            double a = (Math.PI - g) * k / 64;
+            max = Math.max(max, shade(Math.sin(Math.PI - g - a), Math.sin(a)));
+        }
+        return max;
+    }
+
+    /** The share of full brightness (sRGB-encoded) of a disc's point: {@code lit} the sine of the Sun's height there, {@code w} the observer's. */
+    private static double shade(double lit, double w) { return lit * (0.6 + 0.4 * Math.pow(w, 0.3)); }
+
+    /** What the Moon's magnitude loses from full to phase angle {@code g}: Allen's curve, as in {@link LinearLight}. */
+    private static double moonPhaseMag(double g) { return 0.026 * Math.toDegrees(g) + 4e-9 * Math.pow(Math.toDegrees(g), 4); }
+
+    /**
+     * How far that law is used for the crescent's picture, 15° from new. Run on past it, it would
+     * have the crescent's surface brighten without limit toward the new Moon; from there the light
+     * goes out as that of a Lambert sphere does.
+     */
+    private static final double MOON_LAW_END = Math.toRadians(165);
+
+    /**
+     * The earthshine on the Moon's face as the eye sees it: display light (r, g, b) per unit of
+     * its map's linear light, {@code mean} of which is the mean on the disc. Earth lights the Moon
+     * from where we stand, as the Sun does the full Moon, so the whole disc has its geometric
+     * albedo, by {@link MoonLight}'s earthlight: a ten-thousandth of sunlight at the most.
+     *
+     * <p>That is far too faint for the exposure of the sunlit part, but the eye adapts to each part
+     * of what it sees. Here it is to the earthlit side itself and to the veil that the sunlit
+     * part's light ({@code irr}, the Sun's at 1 AU being 1), scattered in the eye, lays over it:
+     * 10/θ³ + 5/θ² cd/m² per lux, θ degrees away (CIE 146:2002), taken one lunar radius
+     * ({@code angR}) away. So the old Moon shows in the new Moon's arms, and is lost by half Moon.
+     */
+    private double[] earthlight(Obj o, double angR, double irr, double mean) {
+        double d = EARTH_KM / (o.distAU * AU_KM), e = MoonLight.MOON_ALBEDO * d * d * LinearLight.lambertPhase(Math.PI - o.phaseAngle);
+        double th = Math.toDegrees(angR), veil = Math.PI * irr * (10 / (th * th * th) + 5 / (th * th));
+        double k = e / mean * Math.min(skyExposure, GroundSky.exposure(e * GroundSky.lum(MoonLight.EARTH_ALBEDO) + veil));
+        return new double[]{k * MoonLight.EARTH_ALBEDO[0], k * MoonLight.EARTH_ALBEDO[1], k * MoonLight.EARTH_ALBEDO[2]};
+    }
+    private static final double EARTH_KM = 6371.0084;
 
     /**
      * How much more exposure the eclipsed Moon's picture gets than the full Moon's: what the eye
@@ -1429,22 +1528,24 @@ final class SkyView {
      * disc's, and an eclipsed Moon dimmer still, and the eye opens up more: by {@code eye}, from
      * {@link #crescentGain} and {@link #eclipseGain}.) The colours are those of the body overhead.
      * {@code sunlight} is the share of full sunlight on each pixel (r, g, b) in a lunar eclipse, or null.
+     * The Moon's {@code ground} is its map's colour at each pixel, seen by {@link #earthlight}; else null.
      *
      * <p>The Sun's disc is drawn as through a dark filter, and so is what is in front of it: the
      * Moon stays dark there, as eclipse glasses show it, until totality, when the filter comes
      * off. Around the disc, the Sun's glow lies over the Moon as it does over the sky.
      */
-    private void seeThroughAir(int[] px, float[] sunlight, int size, int left, int top, Obj o, double perUnit, double eye) {
+    private void seeThroughAir(int[] px, float[] sunlight, int[] ground, double[] earthlight, int size, int left, int top, Obj o, double perUnit, double eye) {
         GroundSky.Sky gs = groundSky();
         GroundSky air = GroundSky.earth(airDensity);
         double[] T = new double[3], Tz = new double[3], none = new double[3];
         air.ray(enuDir(o.az, Math.max(0, o.alt)), null, null, none, T);
         air.ray(new double[]{0, 0, 1}, null, null, none, Tz);
         double most = Math.max(1e-30, Math.max(T[0] / Tz[0], Math.max(T[1] / Tz[1], T[2] / Tz[2])));
-        float[][] body = new float[3][256];                    // display light of each code of the picture
+        float[][] body = new float[3][256], dark = new float[3][256];     // display light of each code of the picture, and of the ground by earthshine
         for (int c = 0; c < 3; c++) {
             double k = T[c] * Math.min(perUnit * skyExposure, eye / (Tz[c] * most));
             for (int i = 0; i < 256; i++) body[c][i] = (float) (k * LinearLight.DECODE[i]);
+            if (ground != null) for (int i = 0; i < 256; i++) dark[c][i] = (float) (T[c] * earthlight[c] * LinearLight.DECODE[i]);
         }
         // The air's light, on a grid of a few pixels, interpolated between its points.
         int step = Math.max(4, (size + 63) / 64), n = (size - 1) / step + 2;
@@ -1487,6 +1588,7 @@ final class SkyView {
                     float t0 = grid[g + c] + (grid[g + 3 + c] - grid[g + c]) * fx, t1 = grid[h + c] + (grid[h + 3 + c] - grid[h + c]) * fx;
                     float b = body[c][(p >> (16 - 8 * c)) & 0xFF];
                     if (sunlight != null) b *= sunlight[(j * size + i) * 3 + c];
+                    if (ground != null) b += dark[c][ground[j * size + i] >> (16 - 8 * c) & 0xFF];
                     double lin = clear * (b + t0 + (t1 - t0) * fy);
                     double code = SRGB1024[(int) (Math.min(1, lin) * (SRGB1024.length - 1) + 0.5)];
                     if (glare > 0) {

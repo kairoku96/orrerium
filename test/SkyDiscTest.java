@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SkyDiscTest {
 
     private static final int W = 640, H = 480;
-    private static final double[] GREENWICH = {51.4779, -0.0015}, MEXICO = {25.2866, -104.1385};
+    private static final double[] GREENWICH = {51.4779, -0.0015}, MEXICO = {25.2866, -104.1385}, TORONTO = {43.65, -79.38};
 
     private double t;
     private final SkyView sv = new SkyView(new SkyView.Host() {
@@ -106,6 +106,53 @@ class SkyDiscTest {
         assertTrue(best > s.sky(H / 2, 1) + 40, "crescent " + best + " on a sky of " + s.sky(H / 2, 1));
     }
 
+    /** So does a thinner one, 30 hours from new and 9° from the Sun's place below the horizon, also where it is thinner than a pixel. */
+    @Test
+    void aThinCrescentShows() {
+        for (double fov : new double[]{2, 20}) {
+            assertTrue(crescent(shot(TORONTO, "2024-04-10T00:40:00Z", "Moon", fov, true)) > 15, "30 hours old, field " + fov);
+            assertTrue(crescent(shot(TORONTO, "2024-04-11T00:50:00Z", "Moon", fov, true)) > 50, "54 hours old, field " + fov);
+        }
+    }
+
+    /** How far the brightest pixel of the limb stands out from the sky on its row. */
+    private static double crescent(Shot s) {
+        double best = 0;
+        for (double a = 0; a < 2 * Math.PI; a += 0.01)
+            for (double r = 0.85 * s.r; r < s.r - 0.5; r += 0.5) {
+                double y = H / 2.0 + r * Math.sin(a);
+                best = Math.max(best, s.at(W / 2.0 + r * Math.cos(a), y, 1) - s.sky((int) y, 1));
+            }
+        return best;
+    }
+
+    /** Beside a thin crescent the rest of the Moon shows by earthshine; the glare of a half Moon hides it, and so does the day. */
+    @Test
+    void earthshine() {
+        assertTrue(dark(shot(TORONTO, "2024-04-11T00:50:00Z", "Moon", 2, true)) > 4, "54 hours old");
+        assertTrue(dark(shot(TORONTO, "2024-04-12T01:00:00Z", "Moon", 2, true)) > 4, "78 hours old");
+        assertEquals(0, dark(shot(TORONTO, "2024-04-16T03:00:00Z", "Moon", 2, true)), 2, "half Moon");
+        assertEquals(0, dark(shot(TORONTO, "2024-04-12T20:00:00Z", "Moon", 2, true)), 2, "crescent by day");
+        // In a total eclipse the Sun lights none of what we see of the Moon, and Earth all of it, more than the sky does.
+        double[] m = mean(shot(MEXICO, "2024-04-08T18:18:29Z", "Moon", 2, true), 0);
+        double bare = mean(shot(MEXICO, "2024-04-08T18:18:29Z", "Moon", 2, false), 0)[1];
+        assertTrue(m[1] > bare + 30 && m[1] < 130, "totality: " + m[1]);
+    }
+
+    /** How far the earthlit side of the disc, away from the Sun, stands out from the sky (green). */
+    private static double dark(Shot s) {
+        double sx = s.sunX - W / 2.0, sy = s.sunY - H / 2.0, d = Math.hypot(sx, sy), sum = 0;
+        int n = 0;
+        for (double x = -0.8; x <= 0.8; x += 0.02)
+            for (double y = -0.8; y <= 0.8; y += 0.02) {
+                if (x * x + y * y > 0.64 || x * sx + y * sy > -0.25 * d) continue;
+                double py = H / 2.0 + y * s.r;
+                sum += s.at(W / 2.0 + x * s.r, py, 1) - s.sky((int) py, 1);
+                n++;
+            }
+        return sum / n;
+    }
+
     /** The Moon beside the Sun can't be seen; on the Sun it is dark, until totality. */
     @Test
     void solarEclipse() {
@@ -118,10 +165,11 @@ class SkyDiscTest {
                 if (dm < s.r && ds > s.sunR + 1.5) assertTrue(s.at(x, y, 1) > 200, "the Moon beside the Sun");
             }
         assertTrue(bite > 1000);
-        // In totality the sky in front of the Moon is as bright as that far from the corona.
+        // In totality the sky in front of the Moon is as bright as that far from the corona, and earthshine adds a little to it.
         Shot tot = shot(MEXICO, "2024-04-08T18:18:29Z", "Moon", 6, true);
+        double[] m = mean(tot, 0);
         for (int c = 0; c < 3; c++)
-            assertEquals(tot.at(8, H / 2.0, c), tot.at(W / 2.0, H / 2.0, c), 14, "totality, channel " + c);
+            assertEquals(tot.at(8, H / 2.0, c) + 7, m[c], 10, "totality, channel " + c);
     }
 
     /** In a total lunar eclipse the Moon is a dim copper disc, and the sky darkens and fills with stars. */
