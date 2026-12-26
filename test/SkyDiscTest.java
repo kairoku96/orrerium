@@ -124,6 +124,48 @@ class SkyDiscTest {
             assertEquals(tot.at(8, H / 2.0, c), tot.at(W / 2.0, H / 2.0, c), 14, "totality, channel " + c);
     }
 
+    /** In a total lunar eclipse the Moon is a dim copper disc, and the sky darkens and fills with stars. */
+    @Test
+    void lunarEclipse() {
+        Shot full = shot(MEXICO, "2025-03-14T03:30:00Z", "Moon", 2, true);
+        double before = sv.bodyInfo("Moon", t)[4], limit = sv.limitMag(t), sky = full.sky(H / 2, 1);
+        assertEquals(-12.63, before, 0.02, "not yet in the shadow");
+        Shot tot = shot(MEXICO, "2025-03-14T06:58:00Z", "Moon", 2, true);
+        double mag = sv.bodyInfo("Moon", t)[4];
+        assertTrue(mag > -4 && mag < 0, "magnitude in totality " + mag);
+        assertTrue(sv.limitMag(t) > limit + 1, "stars come out");
+        assertTrue(tot.sky(H / 2, 1) < sky / 3, "the sky darkens");
+        double[] m = mean(tot, 0), out = {tot.sky(H / 2, 0), tot.sky(H / 2, 1), tot.sky(H / 2, 2)};
+        assertTrue(m[0] > 60 && m[0] < 170, "dim, not black: " + m[0]);
+        assertTrue(m[0] > 1.3 * m[1] && m[1] > 1.3 * m[2] && m[2] > out[2] - 3, "copper: " + m[0] + ", " + m[1] + ", " + m[2]);
+        // With no air in front it is the same Moon.
+        double[] bare = mean(shot(MEXICO, "2025-03-14T06:58:00Z", "Moon", 2, false), 0);
+        assertTrue(bare[0] > 60 && bare[0] < 170 && bare[0] > 1.3 * bare[1] && bare[1] > 1.3 * bare[2], "without air");
+    }
+
+    /** Halfway in, the part in the umbra is lost beside the part still in sunlight, which stays white. */
+    @Test
+    void partialLunarEclipse() {
+        Shot s = shot(MEXICO, "2025-03-14T05:45:00Z", "Moon", 2, true);
+        double[] lit = mean(s, -0.6), dark = mean(s, 0.6);
+        for (int c = 0; c < 3; c++) {
+            assertEquals(s.sky(H / 2, c), dark[c], 6, "in the umbra, channel " + c);
+            assertTrue(lit[c] > dark[c] + 40, "in sunlight, channel " + c);
+        }
+        assertEquals(lit[0], lit[2], 20, "white");
+    }
+
+    /** Mean codes of a patch of the disc, {@code down} radii below its centre. */
+    private static double[] mean(Shot s, double down) {
+        double[] m = new double[3];
+        int n = 0;
+        for (double y = -0.25; y <= 0.25; y += 0.02)
+            for (double x = -0.25; x <= 0.25; x += 0.02, n++)
+                for (int c = 0; c < 3; c++) m[c] += s.at(W / 2.0 + x * s.r, H / 2.0 + (down + y) * s.r, c);
+        for (int c = 0; c < 3; c++) m[c] /= n;
+        return m;
+    }
+
     /** With no air there is nothing in front of the Moon: a dark night side, hiding the stars. */
     @Test
     void withoutAirTheNightSideIsDark() {

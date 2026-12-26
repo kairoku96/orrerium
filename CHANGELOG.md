@@ -25,6 +25,7 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Smoother shading, without bands, at the edge of night and in haze.
 
 ### Fixed
+- In Sky from Earth, a lunar eclipse now shows: Earth's shadow crosses the Moon and turns it a dim copper red, while the moonlit sky darkens and the stars come out.
 - In Sky from Earth, the Moon and planets no longer show as dark discs on a bright sky: by day the dark side of the Moon disappears into the blue and its sunlit side is pale, and a low Moon turns orange.
 
 ## [1.1.0] - 2026-12-15
