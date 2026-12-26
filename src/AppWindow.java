@@ -210,8 +210,7 @@ final class AppWindow {
                 Rotation: IAU WGCCRE 2015<br>
                 Stars: Yale Bright Star Catalogue<br>
                 ΔT and eclipse checks: NASA (Espenak &amp; Meeus)<br>
-                Planet maps: Solar System Scope (CC BY 4.0); Earth's night lights and clouds: NASA Visible Earth<br>
-                Satellite imagery: Esri World Imagery (© Esri, Maxar, Earthstar Geographics)</p>
+                Planet maps: Solar System Scope (CC BY 4.0); Earth's night lights and clouds: NASA Visible Earth</p>
                 <p><b>Built with</b> FlatLaf and JOGL, running on Java %s.</p>
                 <p>MIT License, © 2025 Ethan Lin<br>Settings are saved in %s</p>
                 </body></html>""".formatted(APP_NAME,
@@ -607,8 +606,8 @@ final class AppWindow {
                         - G: alt-az grid   - Q: equatorial grid
                         - E: ecliptic   - F: ground   - A: atmosphere
                         - Esc / K: back to the solar system
-                        (In Earth Explorer, V looks up at the sky
-                        from the point under the map centre.)
+                        (On the eclipse globe, V looks up at the sky
+                        from the point under its centre.)
 
                         Fly through space:
                         - W S: forward, back   - A D: left, right

@@ -110,6 +110,7 @@ final class GLSphereRenderer implements GLEventListener {
     private final List<Object> items = new ArrayList<>();
     private int drawnItems;          // how many of them the GPU already has (see kick)
     private boolean kicking;         // this display() only hands over what has been recorded
+    private boolean submitted;       // the GPU has the whole frame, read-back and all (see submit)
     private final List<Rectangle> readRects = new ArrayList<>();
     private java.util.function.Consumer<Bodies> compose;   // lays the frame together (see end), while drawing
     private boolean frameOk;
@@ -235,6 +236,7 @@ final class GLSphereRenderer implements GLEventListener {
         frameW = w; frameH = h;
         items.clear();
         drawnItems = 0;
+        submitted = false;
         stripSent = false;
     }
 
@@ -278,14 +280,12 @@ final class GLSphereRenderer implements GLEventListener {
     }
 
     /**
-     * Draw the recorded bodies and call {@code compose} with them, while the GPU's buffer is
-     * mapped, to lay them into the frame. Not called if there are none in view, or on failure.
-     * False if the GPU failed (see {@link #lastError}); the frame is then kept, for {@link #resume}.
+     * Every body is recorded: hand the GPU the rest of the frame, down to its read-back, without
+     * waiting for it. What the caller does before {@link #end} costs only what the GPU's own work
+     * does not cover.
      */
-    boolean end(java.util.function.Consumer<Bodies> compose) {
-        meterSums[0] = meterSums[1] = meterSums[2] = 0;
-        if (!isAvailable()) return false;
-        if (items.isEmpty()) return true;
+    void submit() {
+        if (submitted || !isAvailable() || items.isEmpty()) return;
         // The rectangles to read back: the union of what each item covers, merged until disjoint
         // (an overlap read twice would be laid over the background twice).
         List<Rectangle> rs = new ArrayList<>();
@@ -308,11 +308,30 @@ final class GLSphereRenderer implements GLEventListener {
                 }
             }
         }
-        this.compose = compose;
         readRects.clear();
         readRects.addAll(rs);
-        frameOk = false;
         try {
+            drawable.display();
+        } catch (Throwable t) {
+            lastError = t.toString();
+            available = false;
+        }
+    }
+
+    /**
+     * Wait for the recorded bodies (handing them over first, if {@link #submit} has not) and call
+     * {@code compose} with them, while the GPU's buffer is mapped, to lay them into the frame. Not
+     * called if there are none in view, or on failure. False if the GPU failed (see
+     * {@link #lastError}); the frame is then kept, for {@link #resume}.
+     */
+    boolean end(java.util.function.Consumer<Bodies> compose) {
+        meterSums[0] = meterSums[1] = meterSums[2] = 0;
+        if (isAvailable() && items.isEmpty()) return true;
+        submit();
+        if (!isAvailable()) return false;
+        this.compose = compose;
+        frameOk = false;
+        if (submitted) try {
             drawable.display();
         } catch (Throwable t) {
             lastError = t.toString();
@@ -393,8 +412,9 @@ final class GLSphereRenderer implements GLEventListener {
 
     @Override public void reshape(GLAutoDrawable d, int x, int y, int w, int h) { }
 
-    /** Draw the recorded frame (see {@link #end}). */
+    /** Hand over what is recorded ({@link #kick}, {@link #submit}), or take the frame back ({@link #end}). */
     @Override public void display(GLAutoDrawable d) {
+        if (compose != null) { takeFrame(d.getGL().getGL2()); return; }
         if (sphereProg == null || readRects.isEmpty() && !kicking) return;   // realization pass, no frame recorded
         GL2 gl = d.getGL().getGL2();
         int W = frameW, H = frameH;
@@ -419,7 +439,7 @@ final class GLSphereRenderer implements GLEventListener {
             gl.glFlush();
             return;
         }
-        if (metering && meterProg != null) meterFrame(gl, W, H);
+        metered = metering && meterProg != null && meterFrame(gl, W, H);
 
         // 2. Display transform into the 8-bit target, over just the rectangles to read back.
         gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, ldrFbo);
@@ -451,6 +471,17 @@ final class GLSphereRenderer implements GLEventListener {
             gl.glReadPixels(r.x, H - r.y - r.height, r.width, r.height, GL2.GL_BGRA, GL2.GL_UNSIGNED_INT_8_8_8_8_REV, off);
             off += (long) r.width * r.height * 4;
         }
+        gl.glBindBuffer(GL2.GL_PIXEL_PACK_BUFFER, 0);
+        gl.glUseProgram(0);
+        gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, gl.getDefaultDrawFramebuffer());
+        gl.glFlush();
+        submitted = true;
+    }
+
+    /** Wait for the frame's meter and pixels (see {@link #display}) and compose them. */
+    private void takeFrame(GL2 gl) {
+        if (metered) readMeter(gl);
+        gl.glBindBuffer(GL2.GL_PIXEL_PACK_BUFFER, pbo);
         ByteBuffer mapped = gl.glMapBuffer(GL2.GL_PIXEL_PACK_BUFFER, GL2.GL_READ_ONLY);
         if (mapped != null) {
             IntBuffer px = mapped.order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
@@ -469,18 +500,18 @@ final class GLSphereRenderer implements GLEventListener {
             gl.glUnmapBuffer(GL2.GL_PIXEL_PACK_BUFFER);
         }
         gl.glBindBuffer(GL2.GL_PIXEL_PACK_BUFFER, 0);
-        gl.glUseProgram(0);
-        gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, gl.getDefaultDrawFramebuffer());
         if (mapped == null) { lastError = "could not map the read-back buffer"; return; }
         frameOk = true;
     }
 
     /** A quad over frame pixels [x0, x1) × [y0, y1) (y down), with texture coords 0..1 from its top-left. */
+    private boolean metered;         // the frame handed over has its meter drawn
+
     /**
      * Sum L, L² and L³ over the frame's W × H pixels of the high-range buffer: each pixel of a small
-     * float target adds up one block of the frame, and the blocks are summed here.
+     * float target adds up one block of the frame, and {@link #readMeter} sums the blocks. False if it can't.
      */
-    private void meterFrame(GL2 gl, int W, int H) {
+    private boolean meterFrame(GL2 gl, int W, int H) {
         if (meterFbo == 0) {
             int[] f = new int[1], t = new int[1];
             gl.glGenFramebuffers(1, f, 0);
@@ -488,11 +519,11 @@ final class GLSphereRenderer implements GLEventListener {
             meterFbo = f[0]; meterTex = t[0];
             if (!attach(gl, meterFbo, meterTex, GL_RGBA32F, GL.GL_FLOAT, METER_W, METER_H)) {
                 meterProg = null;                       // no float target: metering unavailable
-                return;
+                return false;
             }
         }
         int bw = (W + METER_W - 1) / METER_W, bh = (H + METER_H - 1) / METER_H;
-        if (bw > 64 || bh > 64) return;                 // beyond 8192 × 4096: not metered
+        if (bw > 64 || bh > 64) return false;                 // beyond 8192 × 4096: not metered
         gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, meterFbo);
         gl.glViewport(0, 0, METER_W, METER_H);
         gl.glUseProgram(meterProg.id);
@@ -502,9 +533,15 @@ final class GLSphereRenderer implements GLEventListener {
         gl.glUniform2f(meterProg.u("uBlock"), bw, bh);
         gl.glUniform2f(meterProg.u("uFrame"), W, H);
         quad(gl, 0, 0, METER_W, METER_H, METER_W, METER_H);
+        return true;
+    }
+
+    private void readMeter(GL2 gl) {
+        gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, meterFbo);
         java.nio.FloatBuffer px = java.nio.FloatBuffer.allocate(METER_W * METER_H * 4);
         gl.glPixelStorei(GL.GL_PACK_ALIGNMENT, 4);
         gl.glReadPixels(0, 0, METER_W, METER_H, GL.GL_RGBA, GL.GL_FLOAT, px);
+        gl.glBindFramebuffer(GL.GL_FRAMEBUFFER, gl.getDefaultDrawFramebuffer());
         double sl = 0, sl2 = 0, sl3 = 0;
         for (int i = 0; i < METER_W * METER_H; i++) { sl += px.get(4 * i); sl2 += px.get(4 * i + 1); sl3 += px.get(4 * i + 2); }
         double pr = pre();                               // back to the light before exposure

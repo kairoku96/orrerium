@@ -230,12 +230,12 @@ final class StarSpace {
 
     /** {@link #HOLD} the light of the stars of {@code p}; {@code body} is the bodies' exposure over the sky's. */
     static Points hold(Points p, double body) {
-        for (int i = 0; i < p.n; i++) {
+        IntStream.range(0, p.n).parallel().forEach(i -> {
             double l = 0.2126 * p.r[i] + 0.7152 * p.g[i] + 0.0722 * p.b[i];
-            if (l <= HOLD) continue;
+            if (l <= HOLD) return;
             double k = held(l, body) / l;
             p.r[i] *= (float) k; p.g[i] *= (float) k; p.b[i] *= (float) k;
-        }
+        });
         return p;
     }
 

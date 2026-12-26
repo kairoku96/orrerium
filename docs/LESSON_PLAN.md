@@ -31,7 +31,7 @@ Days 2–8, the material the term test covers. Each slide topic below gets two r
 | Diffraction limit, Airy pattern, resolution (θ ≈ 1.22 λ/D) | Partial | Intermediate / M | Add an aperture slider that blurs the zoomed sky view with an Airy PSF. Targets: whether a given aperture can split Pluto and Charon (~0.9″), the Galilean moons, or Saturn's rings. This also answers the slide's "binary at 10 pc, 1 AU apart" question with a solar-system example. |
 | Seeing, Fried parameter r₀, speckle, adaptive optics | Weak | Intermediate / M | The sim has refraction and extinction but no turbulence. At most, add a seeing slider beside the diffraction blur (seeing-limited vs diffraction-limited). |
 | Collecting area, sensitivity, signal-to-noise | Partial | Beginner / S | The sky view already computes a limiting magnitude. Tie it to aperture (+5 log₁₀(D / 7 mm)) and watch Uranus, Neptune, Titan and Pluto appear as the mirror grows. |
-| Radio interferometry, baselines, VLBI | Partial | Intermediate / M | On the Earth Explorer globe, place two dishes and compute θ ≈ λ/B as you drag them apart, up to an Earth-sized baseline. The same idea leads into Day 7: Earth's orbit as a 2 AU baseline. |
+| Radio interferometry, baselines, VLBI | Partial | Intermediate / M | On a globe of the Earth, place two dishes and compute θ ≈ λ/B as you drag them apart, up to an Earth-sized baseline. The same idea leads into Day 7: Earth's orbit as a 2 AU baseline. |
 
 ## Day 3: Coordinates and Planning Observations
 

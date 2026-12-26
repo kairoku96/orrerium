@@ -3,7 +3,9 @@ import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.BufferedInputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.stream.IntStream;
 import java.util.zip.GZIPInputStream;
 import javax.imageio.ImageIO;
@@ -306,15 +308,41 @@ final class SkyLight {
      */
     void render(float[] buf, int w, int h, View v, double scale, boolean eye, double pxScale,
                 StarCatalog cat, double years) {
+        paint(buf, null, w, h, v, scale, eye, seen(w, h, v, scale, eye, pxScale, cat, years), MOST_HALO);
+    }
+
+    /** {@link #render} onto black, encoded for display into {@code out} (packed RGB; see {@link #encode}). */
+    void draw(int[] out, int w, int h, View v, double scale, boolean eye, double pxScale, StarCatalog cat, double years) {
+        paint(null, out, w, h, v, scale, eye, seen(w, h, v, scale, eye, pxScale, cat, years), MOST_HALO);
+    }
+
+    private List<Seen> seen(int w, int h, View v, double scale, boolean eye, double pxScale, StarCatalog cat, double years) {
         double cellDeg2 = eye ? EYE_CELL_DEG2 / (pxScale * pxScale) : 0;
-        renderDiffuse(buf, w, h, v, scale, eye ? Math.toRadians(Math.sqrt(EYE_CELL_DEG2)) : 0,
-                eye ? EYE_SATURATION : 1);
+        List<Seen> stars = new ArrayList<>();
         if (cat != null) {
             ensureBright(cat, years);
-            splatAll(buf, w, h, v, scale, cellDeg2, bx, by, bz, br, bg, bb, bx.length);
+            project(stars, w, h, v, scale, cellDeg2, bx, by, bz, br, bg, bb, bx.length, MOST_HALO);
         }
-        splatAll(buf, w, h, v, scale, cellDeg2, tx, ty, tz, tr, tg, tb, nTycho);
+        project(stars, w, h, v, scale, cellDeg2, tx, ty, tz, tr, tg, tb, nTycho, MOST_HALO);
+        return stars;
     }
+
+    /**
+     * True if no part of the sky seen from the Solar System by a camera ({@link #render} with
+     * {@code eye} false) can reach a display code in any w × h view {@code v} long: all of it is black.
+     */
+    boolean black(int w, int h, View v, double scale, StarCatalog cat, double years) {
+        ensureBright(cat, years);
+        float most = 0;
+        for (int i = 0; i < bx.length; i++) most = Math.max(most, Math.max(br[i], Math.max(bg[i], bb[i])));
+        if (nTycho > 0) most = Math.max(most, 10 * Math.max(tr[0], Math.max(tg[0], tb[0])));   // (brightest first, whatever its colour)
+        double mx = Math.max(v.cx(), w - v.cx()) + 64, my = Math.max(v.cy(), h - v.cy()) + 64, f2 = v.f() * v.f();
+        double sec = Math.sqrt(1 + (mx * mx + my * my) / f2);        // the farthest off the axis a star is drawn
+        return most * scale * f2 * sec * sec * sec / DEG2_PER_SR < MIN_ENERGY && 1.01 * DECODE[255] * scale < BLACK;
+    }
+
+    /** Linear light under this is display code 0, whatever the noise (see {@link #code}). */
+    private static final double BLACK = 0.49 / 65535;
 
     /**
      * {@link #render} from {@code at}, a place outside the Solar System (pc from the Sun, equatorial
@@ -324,8 +352,18 @@ final class SkyLight {
      */
     void render(float[] buf, int w, int h, View v, double scale, boolean eye, double pxScale,
                 StarCatalog cat, double years, StarSpace space, double[] at, boolean sun, double body, int... without) {
+        paint(buf, null, w, h, v, scale, eye, seen(w, h, v, scale, eye, pxScale, cat, years, space, at, sun, body, without), FAR_HALO);
+    }
+
+    /** That, onto black and encoded for display into {@code out}. */
+    void draw(int[] out, int w, int h, View v, double scale, boolean eye, double pxScale,
+              StarCatalog cat, double years, StarSpace space, double[] at, boolean sun, double body, int... without) {
+        paint(null, out, w, h, v, scale, eye, seen(w, h, v, scale, eye, pxScale, cat, years, space, at, sun, body, without), FAR_HALO);
+    }
+
+    private List<Seen> seen(int w, int h, View v, double scale, boolean eye, double pxScale,
+                            StarCatalog cat, double years, StarSpace space, double[] at, boolean sun, double body, int[] without) {
         double cellDeg2 = eye ? EYE_CELL_DEG2 / (pxScale * pxScale) : 0;
-        renderDiffuse(buf, w, h, v, scale, eye ? Math.toRadians(Math.sqrt(EYE_CELL_DEG2)) : 0, eye ? EYE_SATURATION : 1);
         if (!Arrays.equals(awayWithout, without)) { away = null; awayWithout = without.clone(); }
         StarSpace.Points[] all = seenFrom(cat, years, space, at, body);
         for (int i : without) {                                  // (drawn as a sun: see StarSpace.Sun)
@@ -333,7 +371,9 @@ final class SkyLight {
             while (i >= (k < 2 ? all[k].n : Integer.MAX_VALUE)) i -= all[k++].n;
             all[k].r[i] = all[k].g[i] = all[k].b[i] = 0;
         }
-        for (StarSpace.Points p : all) splatAll(buf, w, h, v, scale, cellDeg2, p.x, p.y, p.z, p.r, p.g, p.b, p == all[2] && !sun ? p.n - 1 : p.n, FAR_HALO);
+        List<Seen> stars = new ArrayList<>();
+        for (StarSpace.Points p : all) project(stars, w, h, v, scale, cellDeg2, p.x, p.y, p.z, p.r, p.g, p.b, p == all[2] && !sun ? p.n - 1 : p.n, FAR_HALO);
+        return stars;
     }
 
     private StarSpace.Points[] away;
@@ -370,8 +410,41 @@ final class SkyLight {
 
     private static final int STEP = 4;
 
-    /** The diffuse light, evaluated every {@link #STEP} pixels and interpolated between. */
-    private void renderDiffuse(float[] buf, int w, int h, View v, double scale, double minFoot, double sat) {
+    /** A band's linear light while it is drawn (one per thread, kept between redraws). */
+    private static final ThreadLocal<float[]> BAND = new ThreadLocal<>();
+
+    private static int bands(int h) { return Math.max(1, Math.min(48, h / 16)); }
+
+    /**
+     * Draw the diffuse light and {@code stars}: added to {@code buf}, or onto black and encoded into
+     * {@code out}. It goes in bands of rows, each finished before the next, so that a band's light
+     * stays in the processor's cache from the first sum to the last. Each pixel gets the very sums,
+     * in the order, that one thread drawing layer by layer would do.
+     */
+    private void paint(float[] buf, int[] out, int w, int h, View v, double scale, boolean eye, List<Seen> stars, int most) {
+        float[] grid = diffuseGrid(w, h, v, scale, eye ? Math.toRadians(Math.sqrt(EYE_CELL_DEG2)) : 0, eye ? EYE_SATURATION : 1);
+        int bands = bands(h);
+        IntStream.range(0, bands).parallel().forEach(band -> {
+            int y0 = h * band / bands, y1 = h * (band + 1) / bands, first = buf != null ? 0 : y0;
+            float[] b = buf;
+            if (b == null) {
+                int n = (y1 - y0) * w * 3;
+                b = BAND.get();
+                if (b == null || b.length < n) BAND.set(b = new float[n]);
+                else Arrays.fill(b, 0, n, 0f);
+            }
+            addDiffuse(grid, b, w, y0, y1, first);
+            for (Seen s : stars)
+                for (int i = s.start[band]; i < s.start[band + 1]; i++) {
+                    int o = s.order[i];
+                    splat(b, w, first, y0, y1, s.at[o], s.at[o + 1], s.at[o + 2], s.at[o + 3], s.at[o + 4], most);
+                }
+            if (out != null) encode(b, out, w, y0, y1, first);
+        });
+    }
+
+    /** The diffuse light at every {@link #STEP}th pixel, a grid for {@link #addDiffuse}. */
+    private float[] diffuseGrid(int w, int h, View v, double scale, double minFoot, double sat) {
         int gw = (w + STEP - 1) / STEP + 1, gh = (h + STEP - 1) / STEP + 1;
         float[] grid = new float[gw * gh * 3];
         double[] m = v.rot();
@@ -394,20 +467,26 @@ final class SkyLight {
                 for (int c = 0; c < 3; c++) grid[o + c] = (float) ((lum + (s[c] - lum) * cs) * scale);
             }
         });
-        IntStream.range(0, h).parallel().forEach(y -> {
-            int gy = y / STEP;
+        return grid;
+    }
+
+    /** Add the grid's light, interpolated, to rows [y0, y1); {@code buf} starts at row {@code first}. */
+    private static void addDiffuse(float[] grid, float[] buf, int w, int y0, int y1, int first) {
+        int gw = (w + STEP - 1) / STEP + 1;
+        for (int y = y0; y < y1; y++) {
+            int gy = y / STEP, o = (y - first) * w * 3;
             float fy = (y - gy * STEP) / (float) STEP;
-            for (int x = 0; x < w; x++) {
+            for (int x = 0; x < w; x++, o += 3) {
                 int gx = x / STEP;
                 float fx = (x - gx * STEP) / (float) STEP;
-                int a = (gy * gw + gx) * 3, b = a + 3, c = a + gw * 3, d = c + 3, o = (y * w + x) * 3;
+                int a = (gy * gw + gx) * 3, b = a + 3, c = a + gw * 3, d = c + 3;
                 for (int k = 0; k < 3; k++) {
                     float top = grid[a + k] + (grid[b + k] - grid[a + k]) * fx;
                     float bot = grid[c + k] + (grid[d + k] - grid[c + k]) * fx;
                     buf[o + k] += top + (bot - top) * fy;
                 }
             }
-        });
+        }
     }
 
     /**
@@ -449,24 +528,25 @@ final class SkyLight {
 
     private static final double DEG2_PER_SR = Math.pow(180 / Math.PI, 2);
 
-    private void splatAll(float[] buf, int w, int h, View v, double scale, double cellDeg2,
-                          float[] x, float[] y, float[] z, float[] r, float[] g, float[] b, int n) {
-        splatAll(buf, w, h, v, scale, cellDeg2, x, y, z, r, g, b, n, MOST_HALO);
-    }
+    /**
+     * Stars of one slice of a catalogue that are in view: {@code at} holds position, light (RGB) and
+     * reach, 6 each; band {@code k} of rows is touched by those at {@code order[start[k]…start[k+1])},
+     * in catalogue order.
+     */
+    private record Seen(double[] at, int[] start, int[] order) { }
 
     /** The most pixels a star's halo is drawn out to: from the Solar System, and close to one. */
     private static final int MOST_HALO = 256, FAR_HALO = 6000;
 
-    private void splatAll(float[] buf, int w, int h, View v, double scale, double cellDeg2,
-                          float[] x, float[] y, float[] z, float[] r, float[] g, float[] b, int n, int most) {
+    /** Find the stars in view, in parallel slices of the catalogue, and add them to {@code stars}. */
+    private static void project(List<Seen> stars, int w, int h, View v, double scale, double cellDeg2,
+                                float[] x, float[] y, float[] z, float[] r, float[] g, float[] b, int n, int most) {
         double[] m = v.rot();
         double f = v.f(), f2 = f * f;
         double margin = most > MOST_HALO ? most : 2 + HALO_R0 * 40;
         double tanX = (Math.max(v.cx(), w - v.cx()) + margin) / f, tanY = (Math.max(v.cy(), h - v.cy()) + margin) / f;
-        // In two parallel passes with the very sums one thread would do: find the stars in view in
-        // slices of the catalogue, then draw bands of rows, each adding its stars in catalogue order.
-        int parts = Math.max(1, Math.min(64, n / 4096));
-        double[][] seen = new double[parts][];
+        int bands = bands(h), parts = Math.max(1, Math.min(64, n / 4096));
+        Seen[] seen = new Seen[parts];
         IntStream.range(0, parts).parallel().forEach(part -> {
         int from = (int) ((long) n * part / parts), to = (int) ((long) n * (part + 1) / parts), found = 0;
         double[] s = new double[6 * 256];
@@ -490,16 +570,21 @@ final class SkyLight {
             if (most > MOST_HALO && (s[found] < -s[found + 5] || s[found] > w + s[found + 5])) continue;
             found += 6;
         }
-        seen[part] = Arrays.copyOf(s, found);
+        // Which bands each reaches: [first, last), then listed band by band.
+        int[] first = new int[found / 6], last = new int[found / 6], start = new int[bands + 1];
+        for (int i = 0, o = 0; o < found; i++, o += 6) {
+            double top = s[o + 1] - s[o + 5], end = s[o + 1] + s[o + 5];
+            int lo = (int) Math.max(0, Math.min(bands, Math.floor(top / h * bands) - 1)), hi = lo;
+            while (lo < bands && !(end >= h * lo / bands && top < h * (lo + 1) / bands)) { if (h * lo / bands > end) lo = bands; else lo++; }
+            for (hi = lo; hi < bands && end >= h * hi / bands && top < h * (hi + 1) / bands; hi++) start[hi + 1]++;
+            first[i] = lo; last[i] = hi;
+        }
+        for (int k = 0; k < bands; k++) start[k + 1] += start[k];
+        int[] order = new int[start[bands]], next = start.clone();
+        for (int i = 0; i < first.length; i++) for (int k = first[i]; k < last[i]; k++) order[next[k]++] = 6 * i;
+        seen[part] = new Seen(s, start, order);
         });
-        int bands = Math.max(1, Math.min(48, h / 16));
-        IntStream.range(0, bands).parallel().forEach(band -> {
-            int y0 = h * band / bands, y1 = h * (band + 1) / bands;
-            for (double[] s : seen)
-                for (int o = 0; o < s.length; o += 6)
-                    if (s[o + 1] + s[o + 5] >= y0 && s[o + 1] - s[o + 5] < y1)
-                        splat(buf, w, y0, y1, s[o], s[o + 1], s[o + 2], s[o + 3], s[o + 4], most);
-        });
+        stars.addAll(Arrays.asList(seen));
     }
 
     /**
@@ -507,18 +592,19 @@ final class SkyLight {
      * Gaussian core integrated over each pixel, plus the halo out to where it stops showing.
      */
     static void splat(float[] buf, int w, int h, double sx, double sy, double er, double eg, double eb) {
-        splat(buf, w, 0, h, sx, sy, er, eg, eb, MOST_HALO);
+        splat(buf, w, 0, 0, h, sx, sy, er, eg, eb, MOST_HALO);
     }
 
-    /** {@link #splat} within rows [top, bottom) of the picture only. */
-    private static void splat(float[] buf, int w, int top, int bottom, double sx, double sy, double er, double eg, double eb, int most) {
+    /** {@link #splat} within rows [top, bottom) of the picture only; {@code buf} starts at its row {@code first}. */
+    private static void splat(float[] buf, int w, int first, int top, int bottom, double sx, double sy, double er, double eg, double eb, int most) {
         double core = 1 - HALO;
         int ix = (int) Math.floor(sx), iy = (int) Math.floor(sy);
         double[] wx = new double[7], wy = new double[7];
+        double ex = phi((ix - 3 - sx) / CORE_SIGMA), ey = phi((iy - 3 - sy) / CORE_SIGMA);   // up to each pixel's near edge
         for (int k = 0; k < 7; k++) {
-            int px = ix - 3 + k, py = iy - 3 + k;
-            wx[k] = phi((px + 1 - sx) / CORE_SIGMA) - phi((px - sx) / CORE_SIGMA);
-            wy[k] = phi((py + 1 - sy) / CORE_SIGMA) - phi((py - sy) / CORE_SIGMA);
+            double fx = phi((ix - 2 + k - sx) / CORE_SIGMA), fy = phi((iy - 2 + k - sy) / CORE_SIGMA);
+            wx[k] = fx - ex; wy[k] = fy - ey;
+            ex = fx; ey = fy;
         }
         for (int j = 0; j < 7; j++) {
             int py = iy - 3 + j;
@@ -528,7 +614,7 @@ final class SkyLight {
                 if (px < 0 || px >= w) continue;
                 double wgt = core * wx[i] * wy[j];
                 if (wgt < 1e-7) continue;
-                int o = (py * w + px) * 3;
+                int o = ((py - first) * w + px) * 3;
                 buf[o] += (float) (er * wgt); buf[o + 1] += (float) (eg * wgt); buf[o + 2] += (float) (eb * wgt);
             }
         }
@@ -550,7 +636,7 @@ final class SkyLight {
                 double dx = px + 0.5 - sx, q = 1 + (dx * dx + dy * dy) * inv;
                 double wgt = 1 / (q * Math.sqrt(q));
                 if (wgt * peak < floor * 0.5) continue;
-                int o = (py * w + px) * 3;
+                int o = ((py - first) * w + px) * 3;
                 buf[o] += (float) (hr * wgt); buf[o + 1] += (float) (hg * wgt); buf[o + 2] += (float) (hb * wgt);
             }
         });
@@ -617,13 +703,17 @@ final class SkyLight {
      * don't band.
      */
     static void encode(float[] buf, int[] out, int w, int h) {
-        IntStream.range(0, h).parallel().forEach(y -> {
-            for (int x = 0; x < w; x++) {
-                int o = (y * w + x) * 3;
+        int bands = bands(h);
+        IntStream.range(0, bands).parallel().forEach(k -> encode(buf, out, w, h * k / bands, h * (k + 1) / bands, 0));
+    }
+
+    /** {@link #encode} for rows [y0, y1); {@code buf} starts at row {@code first}. */
+    private static void encode(float[] buf, int[] out, int w, int y0, int y1, int first) {
+        for (int y = y0; y < y1; y++)
+            for (int x = 0, o = (y - first) * w * 3; x < w; x++, o += 3) {
                 int hsh = noise(x, y);
                 out[y * w + x] = code(buf[o], hsh) << 16 | code(buf[o + 1], hsh >>> 10) << 8 | code(buf[o + 2], hsh >>> 20);
             }
-        });
     }
 
     private static final int ENC_N = 1 << 16;

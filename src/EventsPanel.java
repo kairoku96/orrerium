@@ -18,7 +18,7 @@ final class EventsPanel extends JPanel {
         void jumpTo(double sim);
         /** Open the Sky-from-Earth view looking at the named object. */
         void showInSky(String target);
-        /** Show a solar eclipse's path and shadow on the Earth Explorer globe. */
+        /** Show a solar eclipse's path and shadow on the eclipse globe. */
         void showOnGlobe(double sim);
     }
 

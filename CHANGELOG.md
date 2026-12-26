@@ -23,8 +23,11 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - The 3-D view's panel shows how far the camera is from the planet, moon or Sun it is at, in km, AU or light-years, instead of a zoom factor.
 - Help > Controls scrolls, so the whole list fits on small screens.
 - Smoother shading, without bands, at the edge of night and in haze.
+- Cinema, turning the 3-D view and flying among the stars run faster, and looking around in Sky from Earth is about twice as fast.
+- Scrolling in on Earth now simply brings you closer, as with any other planet; it no longer switches to a street map. The globe that shows a solar eclipse's path is still there.
 
 ### Fixed
+- The camera can no longer scroll into the Sun, or end up inside a planet or moon when you scroll or turn the view.
 - After the computer sleeps and wakes, the 3-D view and Stand on the Moon go on using the graphics card. Before, the 3-D view could stay slow, even after a restart, and the Moon could show only an error.
 
 ## [1.1.0] - 2026-12-15

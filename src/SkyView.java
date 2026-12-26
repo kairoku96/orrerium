@@ -626,6 +626,20 @@ final class SkyView {
         private BufferedImage img;
         private int version = -1;
         private double sx, sy, ox, oy;
+        /** Bands of rows the picture is scaled in, and what each holds: a mixture, nothing, or one opaque colour. */
+        private static final int BANDS = 16, MIXED = 0, EMPTY = 1, SOLID = 2;
+        private final int[] holds = new int[BANDS];
+
+        /** What rows [y0, y1) of {@code src} hold (a layer with alpha; others count as mixed). */
+        private static int holds(BufferedImage src, int y0, int y1) {
+            if (src.getType() != BufferedImage.TYPE_INT_ARGB) return MIXED;
+            int w = src.getWidth();
+            int[] px = ((java.awt.image.DataBufferInt) src.getRaster().getDataBuffer()).getData();
+            int first = px[y0 * w];
+            if (first != 0 && first >>> 24 != 255) return MIXED;
+            for (int i = y0 * w; i < y1 * w; i++) if (px[i] != first) return MIXED;
+            return first == 0 ? EMPTY : SOLID;
+        }
 
         void draw(Graphics2D g2, BufferedImage src, int v) {
             java.awt.geom.AffineTransform at = g2.getTransform();
@@ -646,10 +660,20 @@ final class SkyView {
                     || sx != ax || sy != ay || ox != fx || oy != fy) {
                 if (img == null || img.getWidth() != dw || img.getHeight() != dh) img = new BufferedImage(dw, dh, BufferedImage.TYPE_INT_ARGB_PRE);
                 version = v; sx = ax; sy = ay; ox = fx; oy = fy;
-                int bands = 16;
-                java.util.stream.IntStream.range(0, bands).parallel().forEach(b -> {
-                    int top = dh * b / bands, end = dh * (b + 1) / bands;
+                double toSrc = src.getHeight() / (Hh * ay);
+                java.util.stream.IntStream.range(0, BANDS).parallel().forEach(b -> {
+                    int top = dh * b / BANDS, end = dh * (b + 1) / BANDS;
+                    holds[b] = EMPTY;
                     if (end <= top) return;
+                    // Above the horizon the ground's layer is empty and well below it one colour: nothing to scale.
+                    int s0 = Math.max(0, Math.min(src.getHeight() - 1, (int) Math.floor((top - fy) * toSrc) - 2));
+                    int s1 = Math.max(s0 + 1, Math.min(src.getHeight(), (int) Math.ceil((end - fy) * toSrc) + 2));
+                    holds[b] = holds(src, s0, s1);
+                    if (holds[b] == EMPTY) return;
+                    if (holds[b] == SOLID) {
+                        java.util.Arrays.fill(((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData(), top * dw, end * dw, src.getRGB(0, s0));
+                        return;
+                    }
                     Graphics2D g = img.createGraphics();
                     g.clipRect(0, top, dw, end - top);
                     g.setComposite(java.awt.AlphaComposite.Clear);
@@ -663,7 +687,13 @@ final class SkyView {
                 });
             }
             g2.setTransform(java.awt.geom.AffineTransform.getTranslateInstance(0, 0));
-            g2.drawImage(img, x0, y0, null);
+            for (int b = 0; b < BANDS; ) {                          // each run of bands that hold something
+                int from = b;
+                while (b < BANDS && holds[b] != EMPTY) b++;
+                int top = dh * from / BANDS, end = dh * b / BANDS;
+                if (end > top) g2.drawImage(img, x0, y0 + top, x0 + dw, y0 + end, 0, top, dw, end, null);
+                if (b == from) b++;
+            }
             g2.setTransform(at);
         }
     }
@@ -1847,7 +1877,7 @@ final class SkyView {
             {"South Pole", -90.0, 0.0, "Antarctica/McMurdo"}, {"North Pole", 90.0, 0.0, "UTC"},
     };
 
-    /** Set the observer's place (e.g. from the Earth Explorer's map centre). */
+    /** Set the observer's place (e.g. from the eclipse globe's centre). */
     void setLocation(String name, double lat, double lon) { setLocation(name, lat, lon, true); }
 
     void setLocation(String name, double lat, double lon, boolean remember) {

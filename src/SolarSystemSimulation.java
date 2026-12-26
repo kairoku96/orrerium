@@ -11,25 +11,14 @@ import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
-import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.PriorityBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import com.formdev.flatlaf.FlatDarkLaf;
@@ -1079,15 +1068,12 @@ public class SolarSystemSimulation extends JPanel
     private int zoomMode = 0;                   // 0=Planet, 1=Orbit, 2=Manual
 
     /* ==============================
-       EARTH EXPLORER  ("Google Earth" mode)
+       ECLIPSE GLOBE
        ==============================
-       A self-contained, offline pan/zoom globe you drop into when you zoom into
-       Earth. It orthographically ray-casts the full-resolution Earth map centred
-       on a geographic point (geLat/geLon) at an arbitrary zoom (geZoom): far out
-       it reads as a globe hanging in space, and as you zoom in the visible cap
-       flattens into a smooth, keep-zooming-forever ground view — like Google
-       Earth, but sampled from the local textures with no network. */
-    /** Active while zoomed into Earth's surface. */
+       The Earth with a solar eclipse's path and shadow on it (see showSolarEclipseOnGlobe): the
+       full-resolution Earth map ray-cast round a geographic point (geLat/geLon) at a zoom
+       (geZoom). It is opened from the events and the Simulation menu only. */
+    /** Active while the eclipse globe is on screen. */
     boolean earthExplorerActive = false;
 
     /* ==============================
@@ -1802,7 +1788,7 @@ public class SolarSystemSimulation extends JPanel
         repaint();
     }
 
-    /** Look at the sky from a given place (e.g. the Earth Explorer's map centre). */
+    /** Look at the sky from a given place (e.g. the eclipse globe's centre). */
     void enterSkyViewAt(String name, double lat, double lon) {
         skyView().setLocation(name, lat, lon);
         enterSkyView();
@@ -1812,27 +1798,19 @@ public class SolarSystemSimulation extends JPanel
         skyViewActive = false;
         repaint();
     }
-    /** Geographic point (deg) under the centre of the explorer view. */
+    /** Geographic point (deg) under the centre of the eclipse globe. */
     private double geLat = 20.0, geLon = 0.0;
-    /** Zoom: 1.0 ≈ whole globe fits the frame; grows without bound as you zoom in. */
+    /** Zoom: 1.0 ≈ whole globe fits the frame. */
     private double geZoom = 1.0, geTargetZoom = 1.0;
-    /** Entry/exit zoom: zooming back out past this leaves the explorer for the solar view. */
+    /** Zooming back out past this leaves the globe for the solar view. */
     private static final double GE_MIN_ZOOM = 0.50;
-    /** Deep enough for street level once satellite tiles kick in (bounded only by over-zoom blur). */
-    private static final double GE_MAX_ZOOM = 5.0e5;
-    /** Cross-fade band (in geZoom) from the local-texture globe to the streamed satellite tiles.
-     *  geZoom ≈ 2·R_earth / (view-width); 3.3 ≈ 3900 km across, 5.8 ≈ 2200 km — so satellite
-     *  imagery starts fading in around a ~3000 km-wide view and is fully in a bit closer. */
-    private static final double GE_GLOBE_MAX = 3.3;    // below: pure globe
-    private static final double GE_TILE_MIN  = 5.8;    // above: pure tiles (globe ray-cast skipped)
-    /** Smooth fly-in transition when entering the explorer (0→1). */
+    /** Closest zoom, a view about 2200 km across: as much detail as the Earth map holds. */
+    private static final double GE_MAX_ZOOM = 5.8;
+    /** Smooth fly-in transition when the globe opens (0→1). */
     private double geTransition = 0.0;
-    /** Screen-roll (rad) of Earth's axial tilt at the moment of entry, straightened to north-up
-     *  as you zoom in — so the hand-off keeps the tilted globe and only levels out on the way down. */
-    private double geRoll0 = 0.0;
-    /** Index of the body the explorer shows (Earth). */
+    /** Earth's index among the planets. */
     private static final int EARTH_INDEX = 2;
-    /** Full-resolution Earth maps for the explorer (loaded once, uncapped by the 2K sim cap). */
+    /** Full-resolution Earth maps for the globe (loaded once, uncapped by the 2K sim cap). */
     private int[] geDiffuse, geNight, geClouds;
     private int geDiffW, geDiffH, geNightW, geNightH, geCloudW, geCloudH;
     private boolean geTexTried = false;
@@ -1848,7 +1826,7 @@ public class SolarSystemSimulation extends JPanel
     /** Sim time the cached raster's eclipse shadow was drawn for (NaN: no shadow on it). */
     private double geREclT = Double.NaN;
 
-    // ---- Solar eclipses on the explorer globe (see SolarEclipse) ----
+    // ---- Solar eclipses on the globe (see SolarEclipse) ----
     /** The solar eclipse around the current date, once computed (background thread). */
     private volatile SolarEclipse.Path eclPath;
     /** Syzygy the path was (or is being) computed for, so each eclipse is computed once. */
@@ -1856,43 +1834,10 @@ public class SolarSystemSimulation extends JPanel
     private volatile boolean eclComputing;
     /** Next solar eclipse at or after {@link #eclCheckedFrom} (cached search). */
     private double eclCheckedFrom = Double.NaN, eclNextAt = Double.NaN;
-    /** Local circumstances at the map centre, cached by place and path. */
+    /** Local circumstances at the globe's centre, cached by place and path. */
     private double[] eclLocal;
     private double eclLocalLat = Double.NaN, eclLocalLon = Double.NaN;
     private SolarEclipse.Path eclLocalPath;
-
-    // ---- Satellite tile streaming (Esri World Imagery, Web-Mercator XYZ) for street-level zoom ----
-    // Three transparent-overlay layers, each {z}/{y}/{x}, 256 px tiles: satellite base, place +
-    // boundary labels, and road/transport labels — the "Google Maps hybrid" stack.
-    private static final int LYR_IMAGERY = 0, LYR_PLACES = 1, LYR_ROADS = 2;
-    private static final String[] GE_LAYER_URL = {
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/",
-        "https://services.arcgisonline.com/arcgis/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/",
-        "https://services.arcgisonline.com/arcgis/rest/services/Reference/World_Transportation/MapServer/tile/",
-    };
-    private static final String GE_TILE_ATTRIB = "Imagery © Esri, Maxar, Earthstar Geographics";
-    /** Overlay place/road labels on the satellite map (toggle with L in the explorer). */
-    private boolean geLabels = true;
-    /** Reused low-res buffer for the day/night terminator drawn over the tiles. */
-    private BufferedImage geLightBuf;
-    private static final int GE_TILE_PX = 256;
-    private static final int GE_MAX_TILE_Z = 19;                 // Esri World Imagery max detail
-    private static final double GE_EARTH_CIRC = 2 * Math.PI * 6_378_137.0;   // WGS84 equator (m)
-    /** In-memory LRU tile cache (bounded) shared with the fetch workers. */
-    private final Map<Long, BufferedImage> tileCache =
-            Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(Map.Entry<Long, BufferedImage> e) {
-                    return size() > 768;
-                }
-            });
-    private final Set<Long> tileLoading = ConcurrentHashMap.newKeySet();
-    private final Set<Long> tileFailed = ConcurrentHashMap.newKeySet();
-    private ExecutorService tilePool;      // parallel fetch workers (LIFO: newest view first)
-    private ExecutorService tileDiskPool;  // off-thread disk-cache writes (kept off the fetch path)
-    private HttpClient tileHttp;           // shared HTTP/2 client: connection reuse + multiplexing
-    private File tileCacheDir;
-    private volatile boolean tilesReachable = true;   // flips false after repeated network failures
-    private int tileFailStreak = 0;
 
     // ----- Educational overlays (Education > Overlays) -----
     boolean showKeplersLaw = false;     // Show Kepler's 3rd Law calculations
@@ -2404,9 +2349,9 @@ public class SolarSystemSimulation extends JPanel
                             int[] canvasPx, int[] overlayPx, int w, int h, GLSphereRenderer gl) { }
 
     /**
-     * Start recording the 3-D view's bodies for the GPU. The sky is painted next, into the
-     * returned canvas; {@link #toGpuOverlay} then switches to an overlay the size of the view for
-     * the rest of the scene, in which each body, when it is drawn, only clears its own disc —
+     * Start recording the 3-D view's bodies for the GPU. The sky belongs in the returned canvas
+     * ({@link #endGpuFrame} paints it); {@link #toGpuOverlay} switches to an overlay the size of the
+     * view for the rest of the scene, in which each body, when it is drawn, only clears its own disc —
      * the body itself goes to the GPU. {@link #endGpuFrame} lays the GPU's bodies over the sky
      * and the overlay over them, so whatever was painted before a body (its orbit line, a
      * farther body's markers) stays hidden behind it, and whatever came after shows on top —
@@ -2475,7 +2420,12 @@ public class SolarSystemSimulation extends JPanel
     private Graphics2D endGpuFrame(Graphics2D g2) {
         GpuFrame f = gpuFrame;
         if (f == null) return g2;
+        // While the GPU draws the bodies, the sky under them and the Sun's glare over them are drawn here.
+        GLSphereRenderer gl = f.gl();
+        gl.submit();
+        drawStarfield(f.canvas(), getWidth(), getHeight());
         gpuFrame = null;
+        if (sunGlare) { prepareSunGlare(f.at()); glareReady = true; }
         f.canvas().dispose();
         f.overlay().dispose();
         int[] cv = f.canvasPx(), ov = f.overlayPx();
@@ -2497,7 +2447,6 @@ public class SolarSystemSimulation extends JPanel
                 }
             });
         };
-        GLSphereRenderer gl = f.gl();
         boolean drawn = gl.end(compose);
         while (!drawn) {
             loseGpu(gl.lastError());
@@ -2871,9 +2820,8 @@ public class SolarSystemSimulation extends JPanel
                     if (geTargetZoom < GE_MIN_ZOOM) exitEarthExplorer();
                     return true;
                 }
-                case KeyEvent.VK_L -> { geLabels = !geLabels; repaint(); return true; }   // map labels
                 case KeyEvent.VK_V -> {                                                     // look up from here
-                    enterSkyViewAt(String.format("Map centre (%.2f°, %.2f°)", geLat, geLon), geLat, geLon);
+                    enterSkyViewAt(String.format("Globe centre (%.2f°, %.2f°)", geLat, geLon), geLat, geLon);
                     return true;
                 }
                 default -> { /* fall through to the shared S/C/I/pause toggles below */ }
@@ -2969,16 +2917,10 @@ public class SolarSystemSimulation extends JPanel
         } else if (skyViewActive) {
             skyView().zoom(e.getPreciseWheelRotation());
         } else if (earthExplorerActive) {
-            // Earth Explorer: scroll dives toward / pulls back from the surface, by as much as
-            // the wheel turned.
+            // The eclipse globe: nearer or farther, by as much as the wheel turned.
             geTargetZoom = Math.min(geTargetZoom * Math.pow(1.30, -e.getPreciseWheelRotation()), GE_MAX_ZOOM);
             if (geTargetZoom < GE_MIN_ZOOM) { exitEarthExplorer(); return; }
             repaint();
-        } else if (e.getPreciseWheelRotation() < 0 && followingPlanet && !followingMoon
-                && cameraFocusIndex == EARTH_INDEX && hasTexture("earth")
-                && earthScreenRadiusPx() >= 0.26 * Math.min(getWidth(), getHeight())) {
-            // Zooming in on a well-framed Earth hands off to the Google-Earth-style explorer.
-            enterEarthExplorer();
         } else if (missionPlayer.wheel(e.getX(), e.getY(), e.getWheelRotation())) {
             repaint();                               // scrolled the mission timeline
         } else {
@@ -3028,7 +2970,7 @@ public class SolarSystemSimulation extends JPanel
     void dollyBy(double factor) {
         lessonSteer = false;
         autoZoomEnabled = false;
-        double rf = followedRadiusMeters();
+        double rf = aimedRadiusMeters();
         double f = focalPx() / METERS_TO_PIXELS;                     // eye distance = f / zoom
         double from = Double.isNaN(zoomGoal) ? currentZoom : zoomGoal;
         double alt = Math.max(f / from - rf, 1e-9);
@@ -3060,7 +3002,7 @@ public class SolarSystemSimulation extends JPanel
             if (!Double.isNaN(zoomEased) && currentZoom != zoomEased) {
                 zoomGoal = Double.NaN;                               // a click, lesson or mission took the camera
             } else {
-                double rf = followedRadiusMeters();
+                double rf = aimedRadiusMeters();
                 double f = focalPx() / METERS_TO_PIXELS;
                 double hc = Math.max(f / currentZoom - rf, 1e-9), hg = Math.max(f / zoomGoal - rf, 1e-9);
                 double k = 1 - Math.exp(-ZOOM_EASE * dt);
@@ -3069,6 +3011,7 @@ public class SolarSystemSimulation extends JPanel
                 else currentZoom = f / (rf + hc * Math.exp(lg * k));
             }
         }
+        keepClearOfBodies();
         zoomEased = Double.isNaN(zoomGoal) ? Double.NaN : currentZoom;
 
         if (lessonSteer) { yawGoal = pitchGoal = Double.NaN; spinYawV = spinPitchV = 0; }
@@ -3101,7 +3044,7 @@ public class SolarSystemSimulation extends JPanel
         if (moonViewActive) { moonView.click(mx, my); return; }
         if (flying && (!afar || lostInSun(40 * AU) || !bodyUnder(mx, my))) { pickStar(mx, my); return; }
         if (skyViewActive) { lessonSteer = false; skyView().click(mx, my); return; }
-        if (earthExplorerActive) return;   // clicks don't select bodies while exploring Earth
+        if (earthExplorerActive) return;   // clicks don't select bodies on the eclipse globe
         int cx = getWidth() / 2, cy = getHeight() / 2;
 
         // MOON CLICK (only when zoomed in and following planet)
@@ -3557,8 +3500,6 @@ public class SolarSystemSimulation extends JPanel
      * motion, or a toggle changes); it is redrawn then and copied as is every other frame.
      */
     private BufferedImage skyBackground;
-    /** The sky's linear light while it is drawn (kept between redraws). */
-    private float[] skyLinear;
     private String skyBackgroundKey = "";
 
     /** Paint the sky from the cache above (drawn with the very operations a frame would do). */
@@ -3571,7 +3512,10 @@ public class SolarSystemSimulation extends JPanel
         int dw = (int) Math.ceil(w * sx), dh = (int) Math.ceil(h * sy);
         SkyLight sky = cat != null ? SkyLight.get() : null;
         double[] away = flying && sky != null && StarSpace.get() != null ? flightSky(f) : null;   // where among the stars
-        String key = dw + "x" + dh + ":" + (float) sx + ":" + (float) sy + (cat == null ? ":plain"
+        // A camera exposed for sunlit bodies sees no stars at all: that sky is black however it turns.
+        boolean black = skyCamera && sky != null && away == null && !showConstellations
+                && sky.black(dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), SkyLight.S10 * viewExposure(), cat, simTimeSec / (365.25 * DAY));
+        String key = dw + "x" + dh + ":" + (float) sx + ":" + (float) sy + (black ? ":black" : cat == null ? ":plain"
                 : ":" + (float) viewYawRad + ":" + (float) viewPitchRad + ":" + (float) viewRollRad + ":" + (float) f + ":" + starEpochYears + ":" + showConstellations
                   + (skyCamera ? ":camera" + (float) viewExposure() : ":eye" + (float) eyeAdapt())
                   + (away == null ? "" : ":from" + Arrays.toString(away) + Arrays.toString(alienLeft)
@@ -3582,15 +3526,13 @@ public class SolarSystemSimulation extends JPanel
             if (sky != null) {
                 // The sky in linear light (SkyLight): seen by the dark-adapted eye, or (in a
                 // cinematic that asks for it) by the camera at the bodies' own exposure.
-                if (skyLinear == null || skyLinear.length != dw * dh * 3) skyLinear = new float[dw * dh * 3];
-                else { float[] old = skyLinear; IntStream.range(0, dh).parallel().forEach(y -> java.util.Arrays.fill(old, y * dw * 3, (y + 1) * dw * 3, 0f)); }
-                float[] lin = skyLinear;
+                int[] px = ((java.awt.image.DataBufferInt) skyBackground.getRaster().getDataBuffer()).getData();
                 double scale = SkyLight.S10 * (skyCamera ? viewExposure() : Math.pow(2, SkyLight.EYE_EV) * eyeAdapt());
-                if (away != null) sky.render(lin, dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), scale, !skyCamera, Math.sqrt(sx * sy),
+                SkyLight.View view = skyView(f * sx, dw / 2.0, dh / 2.0);
+                if (black) Arrays.fill(px, 0);
+                else if (away != null) sky.draw(px, dw, dh, view, scale, !skyCamera, Math.sqrt(sx * sy),
                         cat, starYears(), StarSpace.get(), away, alien != null, (float) bodyOverSky(f), alienLeft);
-                else sky.render(lin, dw, dh, skyView(f * sx, dw / 2.0, dh / 2.0), scale, !skyCamera, Math.sqrt(sx * sy),
-                        cat, simTimeSec / (365.25 * DAY));
-                SkyLight.encode(lin, ((java.awt.image.DataBufferInt) skyBackground.getRaster().getDataBuffer()).getData(), dw, dh);
+                else sky.draw(px, dw, dh, view, scale, !skyCamera, Math.sqrt(sx * sy), cat, simTimeSec / (365.25 * DAY));
             }
             Graphics2D bg = skyBackground.createGraphics();
             bg.setRenderingHints(g2.getRenderingHints());
@@ -3645,6 +3587,18 @@ public class SolarSystemSimulation extends JPanel
      */
     private void drawSunGlare(Graphics2D g2) {
         AffineTransform at = g2.getTransform();
+        if (!glareReady) prepareSunGlare(at);
+        glareReady = false;
+        if (glareBox != null) drawGlareImage(g2, at, glareBox);
+    }
+
+    /** Where {@link #glareImage}'s light goes (device pixels), or null for no glare; true once it is this frame's. */
+    private Rectangle glareBox;
+    private boolean glareReady;
+
+    /** Work out {@link #drawSunGlare}'s picture for a view drawn through {@code at}, into {@link #glareImage}. */
+    private void prepareSunGlare(AffineTransform at) {
+        glareBox = null;
         boolean device = at.getShearX() == 0 && at.getShearY() == 0 && at.getScaleX() > 0 && at.getScaleY() > 0;
         double sx = device ? at.getScaleX() : 1, sy = device ? at.getScaleY() : 1;
         int dw = (int) Math.ceil(getWidth() * sx), dh = (int) Math.ceil(getHeight() * sy);
@@ -3673,7 +3627,7 @@ public class SolarSystemSimulation extends JPanel
         // Sun it is the same frame after frame.
         java.util.List<Object> key = spikes || !point && !sunOccluders.isEmpty() ? null
                 : java.util.List.of(dw, dh, cx, cy, point, r, e, rgb[2], vis[2], vis[3], vis[4]);
-        if (key != null && key.equals(glareKey)) { drawGlareImage(g2, at, device, sx, sy, x0, y0, bw, bh); return; }
+        if (key != null && key.equals(glareKey)) { glareBox = new Rectangle(x0, y0, bw, bh); return; }
         glareKey = key;
         if (glareLinear == null || glareLinear.length != dw * dh * 3) glareLinear = new float[dw * dh * 3];
         if (glareImage == null || glareImage.getWidth() < bw || glareImage.getHeight() < bh)
@@ -3733,20 +3687,22 @@ public class SolarSystemSimulation extends JPanel
                 dst[d] = a << 24 | cr << 16 | cg << 8 | cb;
             }
         });
-        drawGlareImage(g2, at, device, sx, sy, x0, y0, bw, bh);
+        glareBox = new Rectangle(x0, y0, bw, bh);
     }
 
     /** What {@link #glareImage} was drawn for, or null when it must be redrawn every frame. */
     private java.util.List<Object> glareKey;
 
-    /** Lay the glare in {@link #glareImage}'s corner (bw × bh) over the view at device pixel (x0, y0). */
-    private void drawGlareImage(Graphics2D g2, AffineTransform at, boolean device, double sx, double sy, int x0, int y0, int bw, int bh) {
+    /** Lay the glare in {@link #glareImage}'s corner over the view at {@code box} (device pixels). */
+    private void drawGlareImage(Graphics2D g2, AffineTransform at, Rectangle box) {
+        double sx = at.getScaleX(), sy = at.getScaleY();
+        boolean device = at.getShearX() == 0 && at.getShearY() == 0 && sx > 0 && sy > 0;
         Composite comp = g2.getComposite();
         g2.setComposite(AlphaComposite.SrcOver);
         boolean dev = device && (sx != 1 || sy != 1);
         int ox = dev ? (int) Math.round(at.getTranslateX()) : 0, oy = dev ? (int) Math.round(at.getTranslateY()) : 0;
         if (dev) g2.setTransform(new AffineTransform());
-        g2.drawImage(glareImage.getSubimage(0, 0, bw, bh), ox + x0, oy + y0, null);
+        g2.drawImage(glareImage.getSubimage(0, 0, box.width, box.height), ox + box.x, oy + box.y, null);
         if (dev) g2.setTransform(at);
         g2.setComposite(comp);
     }
@@ -3932,6 +3888,7 @@ public class SolarSystemSimulation extends JPanel
         paintCameraDistance = 0;
         pendingLabels.clear();   // collected during this paint, placed non-overlapping at the end
         gpuFrame = null;         // (a frame cut short by an exception is dropped)
+        glareReady = false;
         if (meterCleared != meterFrame) {             // the first strip of a new frame (see meterFrame)
             meterCleared = meterFrame;
             synchronized (meterSums) { meterSums[0] = meterSums[1] = meterSums[2] = 0; }
@@ -3939,7 +3896,7 @@ public class SolarSystemSimulation extends JPanel
 
         lastPaint3D = !earthExplorerActive && !skyViewActive && !moonViewActive;
         if (moonViewActive) { moonView.paint(g2, getWidth(), getHeight()); return; }
-        // Google-Earth-style surface explorer takes over the whole canvas when active.
+        // The eclipse globe takes over the whole canvas when active.
         if (earthExplorerActive) { drawEarthExplorer(g2); return; }
         // The planetarium likewise takes over the canvas.
         if (skyViewActive) {
@@ -3989,8 +3946,8 @@ public class SolarSystemSimulation extends JPanel
         // into an overlay laid over the bodies at the end (see beginGpuFrame).
         g2 = beginGpuFrame(g2);
 
-        // Deep-space background + starfield.
-        drawStarfield(g2, getWidth(), getHeight());
+        // Deep-space background + starfield (a GPU frame's is drawn while the GPU works: endGpuFrame).
+        if (gpuFrame == null) drawStarfield(g2, getWidth(), getHeight());
 
         // From here on the scene paints into the GPU frame's overlay.
         g2 = toGpuOverlay(g2);
@@ -5287,7 +5244,7 @@ public class SolarSystemSimulation extends JPanel
                 : afar ? "3-D Solar System, scrolled out among the stars: the camera is " + StarFlight.distance(StarFlight.length(flight.eye)) + " from the Sun"
                 : flying ? "Flying through space, " + StarFlight.distance(StarFlight.length(flight.eye)) + " from the Sun"
                 : skyViewActive ? "Sky from Earth (planetarium)"
-                : earthExplorerActive ? "Earth Explorer (zoomed-in globe)" : "3-D Solar System").append('\n');
+                : earthExplorerActive ? "Eclipse globe (Earth with a solar eclipse's path and shadow)" : "3-D Solar System").append('\n');
         b.append("Simulated date/time (UTC): ").append(simDateString()).append('\n');
         String local = simLocalDateString();
         if (local != null) b.append("Same instant in the user's time zone (").append(displayZone).append("): ").append(local).append('\n');
@@ -6031,38 +5988,10 @@ public class SolarSystemSimulation extends JPanel
         });
     }
 
-    // ===================== Earth Explorer ("Google Earth" mode) =====================
-    // A self-contained surface explorer: when you zoom into Earth we ray-cast the
-    // full-resolution equirectangular map as an orthographic globe centred on a
-    // geographic point (geLat/geLon) at an arbitrary zoom (geZoom). Zoomed out it is
-    // a globe hanging in the solar system; as geZoom climbs the visible cap flattens
-    // into a smooth, keep-zooming ground view. Pan by dragging, zoom with the wheel,
-    // Esc to pop back to the solar-system view. No network — detail is bounded only by
-    // the texture you drop in (a higher-res earth_diffuse.jpg is used at full size).
+    // ===================== Eclipse globe =====================
 
     private static double wrapLonDeg(double lon) {
         return ((lon + 180) % 360 + 360) % 360 - 180;
-    }
-
-    /** On-screen radius (px) of Earth right now under the current follow/zoom. */
-    private double earthScreenRadiusPx() {
-        double wx = planetX[EARTH_INDEX] + sunBarycenterX;
-        double wy = planetY[EARTH_INDEX] + sunBarycenterY;
-        double wz = planetZ[EARTH_INDEX];
-        return discRadiusPx(RADIUS_M[EARTH_INDEX], wx, wy, wz);
-    }
-
-    /**
-     * Geographic (lat, lon) in degrees of the point on Earth currently facing the camera,
-     * derived with exactly the sphere renderer's orientation math so the hand-off into the
-     * explorer lands on the same face the user was looking at.
-     */
-    private double[] earthSubViewerLatLon() {
-        double[] fr = bodyFrame(planetPole(EARTH_INDEX));   // pole,a,b in view space
-        double lat = Math.asin(Math.max(-1, Math.min(1, fr[2])));           // N·pole with N=(0,0,1)
-        double lon0 = Math.atan2(fr[8], fr[5]);                             // atan2(N·b, N·a)
-        double lonGeo = renderedEastLon(lon0, planetSpin(EARTH_INDEX));
-        return new double[]{ Math.toDegrees(lat), Math.toDegrees(lonGeo) };
     }
 
     /**
@@ -6077,7 +6006,7 @@ public class SolarSystemSimulation extends JPanel
     /**
      * The solar eclipse whose penumbra is on the Earth within an hour of now, or null. Finding
      * the next eclipse is cached until the clock passes it; its path is computed once, in the
-     * background (about 0.2 s), and the explorer starts drawing it when it arrives.
+     * background (about 0.2 s), and the globe starts drawing it when it arrives.
      */
     private SolarEclipse.Path eclipseNow() {
         double t = simTimeSec;
@@ -6104,7 +6033,7 @@ public class SolarSystemSimulation extends JPanel
     }
 
     /**
-     * Jump to a solar eclipse and show it on the explorer globe, centred on the point of
+     * Jump to a solar eclipse and show it on the globe, centred on the point of
      * greatest eclipse at that instant, with its path, limits and the shadow.
      */
     void showSolarEclipseOnGlobe(double tNear) {
@@ -6122,7 +6051,6 @@ public class SolarSystemSimulation extends JPanel
         geLat = p.greatest()[0];
         geLon = p.greatest()[1];
         if (!earthExplorerActive) {
-            geRoll0 = 0;
             geZoom = 1.0;
             geTransition = 0.0;
             earthExplorerActive = true;
@@ -6131,31 +6059,6 @@ public class SolarSystemSimulation extends JPanel
         geTargetZoom = 1.4;
         geBufValid = false;
         requestFocusInWindow();
-        repaint();
-    }
-
-    private void enterEarthExplorer() {
-        exitMoonView();
-        exitFlight();
-        if (!ensureEarthExplorerTextures()) return;   // no Earth map on disk: stay in the solar view
-        double[] c = earthSubViewerLatLon();
-        geLat = c[0];
-        geLon = c[1];
-        // Freeze the solar view's on-screen tilt (roll of local north at the sub-viewer point) so
-        // the globe starts leaning exactly like it did in the solar view, then straightens on descent.
-        double[] fr = bodyFrame(planetPole(EARTH_INDEX));   // pole in view space (x right, y up)
-        geRoll0 = Math.atan2(fr[0], fr[1]);
-        // Seed the explorer's camera at exactly the solar view's distance from Earth, so the globe
-        // keeps its size and perspective through the hand-off, then glide in while the UI fades up.
-        double minHalf = Math.min(getWidth(), getHeight()) * 0.5;
-        double pr = earthScreenRadiusPx(), f = skyFocalPx();
-        double k = pr > 0 ? Math.sqrt(1 + (f / pr) * (f / pr)) : 0;
-        double entryZoom = minHalf > 0 && k > 1 ? geZoomForEye(k) : 1.0;
-        geZoom = Math.max(GE_MIN_ZOOM, Math.min(entryZoom, 1.6));
-        geTargetZoom = 1.15;
-        geTransition = 0.0;
-        earthExplorerActive = true;
-        draggingView = false;
         repaint();
     }
 
@@ -6171,16 +6074,14 @@ public class SolarSystemSimulation extends JPanel
         repaint();
     }
 
-    /** Zoom limit of the free solar view (nothing followed). */
+    /** Zoom limit where the camera is not aimed at a body (parts of a lesson). */
     static final double FREE_MAX_ZOOM = 50000;
     /**
-     * Highest zoom the wheel may reach: a followed body until the eye is
-     * {@link #MIN_ALT_RADII} of its radius above the surface; otherwise the free view's limit.
-     * Earth's wheel zoom hands over to the Earth explorer long before this (at a radius of 0.26
-     * window sides), so the explorer's own zoom is unaffected.
+     * Highest zoom the wheel may reach: the body aimed at until the eye is
+     * {@link #MIN_ALT_RADII} of its radius above the surface; otherwise {@link #FREE_MAX_ZOOM}.
      */
     double maxManualZoom() {
-        double r = followedRadiusMeters();
+        double r = aimedRadiusMeters();
         if (r <= 0) return FREE_MAX_ZOOM;
         return zoomForEyeDistance(r * (1 + MIN_ALT_RADII));
     }
@@ -6276,32 +6177,24 @@ public class SolarSystemSimulation extends JPanel
     }
 
     /**
-     * The explorer's camera: its eye {@code k} Earth radii from the centre, seen through the same
-     * lens as the solar view. {@code geZoom} sets the ground scale straight below the eye —
-     * {@code geZoom · min(W,H)/2} pixels per radian of arc, as the orthographic globe it once was
-     * had at its centre — so the satellite tiles, which take over at that scale, line up. A
-     * pinhole {@code f} pixels deep sees the ground below at {@code f/(k − 1)} pixels per
-     * radian, hence {@code k = 1 + f / (geZoom · min(W,H)/2)}: zooming in brings the eye down
-     * toward the surface, the horizon closing in around the view, until the flat map takes over.
+     * The globe's camera: its eye {@code k} Earth radii from the centre, seen through the same
+     * lens as the solar view. {@code geZoom} sets the ground scale straight below the eye,
+     * {@code geZoom · min(W,H)/2} pixels per radian of arc. A pinhole {@code f} pixels deep sees
+     * the ground below at {@code f/(k − 1)} pixels per radian, hence
+     * {@code k = 1 + f / (geZoom · min(W,H)/2)}: zooming in brings the eye down toward the
+     * surface, the horizon closing in around the view.
      */
-    private double geEyeK() { return geEyeK(geZoom); }
-    private double geEyeK(double zoom) {
+    private double geEyeK() {
         double minHalf = Math.max(1, Math.min(getWidth(), getHeight()) * 0.5);
-        return 1 + focalPx() / (minHalf * zoom);
+        return 1 + focalPx() / (minHalf * geZoom);
     }
-    /** The explorer zoom that puts its eye {@code k} Earth radii from the centre. */
-    private double geZoomForEye(double k) {
-        double minHalf = Math.max(1, Math.min(getWidth(), getHeight()) * 0.5);
-        return focalPx() / ((k - 1) * minHalf);
-    }
-
-    /** Render the whole canvas as the Earth explorer globe. */
+    /** Render the whole canvas as the eclipse globe. */
     private void drawEarthExplorer(Graphics2D g2) {
         int W = getWidth(), H = getHeight();
         if (W <= 0 || H <= 0) return;
         if (geDiffuse == null && !ensureEarthExplorerTextures()) { exitEarthExplorer(); return; }
 
-        if (geZoom < GE_TILE_MIN) drawStarfield(g2, W, H);   // space behind the globe (hidden once tiles fill)
+        drawStarfield(g2, W, H);                    // space behind the globe
 
         // Internal raster: cap the long side so the per-pixel ray-cast stays real-time,
         // then bilinear-upscale to the panel.
@@ -6337,10 +6230,6 @@ public class SolarSystemSimulation extends JPanel
         double[] eAxis = eg != null ? eg.axis() : null;
         double eSM = eg != null ? SolarEclipse.norm(SolarEclipse.sub(eg.moon(), eg.sun())) : 0;
 
-        boolean drawGlobe = geZoom < GE_TILE_MIN;                        // above the band: pure tiles
-        double tileAlpha = smoothstep(GE_GLOBE_MAX, GE_TILE_MIN, geZoom); // globe → satellite cross-fade
-
-        if (drawGlobe) {
         // Reuse the last raster on idle frames (view + lighting unchanged) — the timer
         // repaints at 60 FPS, but a static globe need not be ray-cast every time.
         boolean reuse = geBufValid
@@ -6356,26 +6245,19 @@ public class SolarSystemSimulation extends JPanel
         double norX = -sP * cL, norY = -sP * sL, norZ = cP;       // screen up (north)
         double easX = -sL, easY = cL, easZ = 0;                   // screen right (east)
 
-        // Roll the globe to the frozen axial tilt near entry, straightening to north-up by the
-        // time the flat tile map takes over — so both hand-offs (solar↔globe, globe↔tiles) line up.
-        double roll = geRoll0 * (1.0 - smoothstep(1.0, GE_GLOBE_MAX, geZoom));
-        double cR = Math.cos(roll), sR = Math.sin(roll);
-
         final double AMB = 0.13;
 
         int[] dif = geDiffuse; int dW = geDiffW, dH = geDiffH;
         int[] night = showNightLights ? geNight : null; int nW = geNightW, nH = geNightH;
         int[] cloud = showClouds ? geClouds : null; int cW = geCloudW, cH = geCloudH;
         final double TWO_PI = 2 * Math.PI;
-        final double[] ray = new double[6];
 
-        for (int py = 0; py < bh; py++) {
-            double y0 = -(py - bcy) * invR;          // north-up (pre-roll)
+        IntStream.range(0, bh).parallel().forEach(py -> {
+            double[] ray = new double[6];
+            double y0 = -(py - bcy) * invR;           // north up
             int rowoff = py * bw;
             for (int px = 0; px < bw; px++) {
-                double x0 = (px - bcx) * invR;        // east (pre-roll)
-                double x = x0 * cR - y0 * sR;         // apply screen roll
-                double y = x0 * sR + y0 * cR;
+                double x = (px - bcx) * invR, y = y0;   // east right
                 double rr = x * x + y * y;
                 if (rr > 1.0) { out[rowoff + px] = 0x00000000; continue; }
                 geLens.ray(x, y, ray);                // where this pixel's ray meets the ground
@@ -6421,7 +6303,7 @@ public class SolarSystemSimulation extends JPanel
                 int b = cb > 255 ? 255 : (int) cb;
                 out[rowoff + px] = 0xFF000000 | (r << 16) | (g << 8) | b;
             }
-        }
+        });
         geBufValid = true;
         geRLat = geLat; geRLon = geLon; geRZoom = geZoom;
         geRShade = lit; geRNight = showNightLights; geRClouds = showClouds;
@@ -6430,10 +6312,10 @@ public class SolarSystemSimulation extends JPanel
         }  // end if (!reuse)
 
         // Soft atmosphere rim while the globe is small enough to see space around it
-        // (faded out as the satellite tiles take over, and up during the fly-in).
+        // (faded up during the fly-in).
         double panelR = discPx * (double) W / bw;
         double pcx = W * 0.5, pcy = H * 0.5;
-        int atmA = (int) Math.round(90 * (1 - tileAlpha) * Math.min(1.0, geTransition));
+        int atmA = (int) Math.round(90 * Math.min(1.0, geTransition));
         if (panelR < Math.hypot(W, H) && atmA > 1) {
             Paint old = g2.getPaint();
             float inner = (float) Math.max(0.0, (panelR - 2) / (panelR * 1.09));
@@ -6453,269 +6335,14 @@ public class SolarSystemSimulation extends JPanel
         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
         g2.drawImage(geBuf, 0, 0, W, H, null);
         if (oldInterp != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
-        }  // end if (drawGlobe)
 
-        // Streamed satellite tiles take over for street-level detail (drawn over the globe,
-        // cross-fading in through the band and fully opaque once we're close to the ground).
-        if (tileAlpha > 0.004) {
-            double zf = mercatorZoomFor(geZoom, geLat, Math.min(W, H) * 0.5);
-            drawTileMap(g2, W, H, zf, (float) tileAlpha);
-        }
-
-        if (ecl != null) drawEclipseOverlay(g2, W, H, ecl, eg, tileAlpha);
+        if (ecl != null) drawEclipseOverlay(g2, W, H, ecl, eg);
         drawDynamicScale(g2, H);              // surface scale + coordinates on the existing ruler
-        drawEarthExplorerHud(g2, W, H, tileAlpha);
+        drawEarthExplorerHud(g2, W, H);
     }
 
-    /** Fractional Web-Mercator zoom that matches the globe's on-screen ground scale (see notes). */
-    private double mercatorZoomFor(double gZoom, double lat, double minHalfPx) {
-        double cosLat = Math.max(0.02, Math.cos(Math.toRadians(lat)));
-        double val = gZoom * minHalfPx * cosLat * 2 * Math.PI / GE_TILE_PX;
-        return Math.max(0.0, Math.log(val) / Math.log(2));
-    }
-
-    // ---- Web-Mercator slippy-map of streamed satellite tiles ----
-
-    private static long tileKey(int layer, int z, int x, int y) {
-        return ((long) layer << 47) | ((long) z << 42) | ((long) x << 21) | y;
-    }
-
-    /** Draw the satellite map centred on geLat/geLon at fractional zoom {@code zf}: imagery,
-     *  then the day/night terminator, then the place + road label overlays. */
-    private void drawTileMap(Graphics2D g2, int W, int H, double zf, float alpha) {
-        // Imagery at the matched zoom level.
-        int z = Math.max(0, Math.min(GE_MAX_TILE_Z, (int) Math.floor(zf)));
-        double s = Math.pow(2, zf - z);                 // fractional over-zoom (>=1)
-        int n = 1 << z;
-        double mercY = mercatorY(geLat);
-        double cxw = (geLon + 180.0) / 360.0 * n * GE_TILE_PX;
-        double cyw = mercY * n * GE_TILE_PX;
-
-        drawTileLayer(g2, W, H, z, s, cxw, cyw, n, LYR_IMAGERY, alpha, true);
-        if (shadingEnabled) drawTileDayNight(g2, W, H, z, s, cxw, cyw, n, alpha);
-
-        if (geLabels) {
-            // Labels one level finer (drawn at half size) so place/road text stays map-sized
-            // rather than doubling with the imagery's over-zoom.
-            int lz = Math.max(0, Math.min(GE_MAX_TILE_Z, (int) Math.floor(zf) + 1));
-            double ls = Math.pow(2, zf - lz);
-            int ln = 1 << lz;
-            double lcxw = (geLon + 180.0) / 360.0 * ln * GE_TILE_PX;
-            double lcyw = mercY * ln * GE_TILE_PX;
-            // Roads (lines + street names) UNDER place/boundary labels, so area names — cities,
-            // airports, parks — sit on top of every road line and road label, never buried by them.
-            drawTileLayer(g2, W, H, lz, ls, lcxw, lcyw, ln, LYR_ROADS, alpha, false);
-            drawTileLayer(g2, W, H, lz, ls, lcxw, lcyw, ln, LYR_PLACES, alpha, false);
-        }
-    }
-
-    /** Normalised Web-Mercator Y (0 at +85°, 1 at −85°) for a latitude in degrees. */
-    private static double mercatorY(double latDeg) {
-        double latR = Math.toRadians(Math.max(-85.05, Math.min(85.05, latDeg)));
-        return (1 - Math.log(Math.tan(latR) + 1.0 / Math.cos(latR)) / Math.PI) / 2.0;
-    }
-
-    /** Blit one tile layer across the viewport. {@code base} enables the ancestor/neutral fallback
-     *  (imagery); overlay label layers just skip a tile that has not arrived. */
-    private void drawTileLayer(Graphics2D g2, int W, int H, int z, double s,
-                               double cxw, double cyw, int n, int layer, float alpha, boolean base) {
-        double scx = W / 2.0, scy = H / 2.0;
-        int minTx = (int) Math.floor((cxw - scx / s) / GE_TILE_PX), maxTx = (int) Math.floor((cxw + (W - scx) / s) / GE_TILE_PX);
-        int minTy = (int) Math.floor((cyw - scy / s) / GE_TILE_PX), maxTy = (int) Math.floor((cyw + (H - scy) / s) / GE_TILE_PX);
-        int dw = (int) Math.ceil(GE_TILE_PX * s) + 1;
-
-        Composite oldC = g2.getComposite();
-        if (alpha < 0.999f) g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-        Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        for (int ty = minTy; ty <= maxTy; ty++) {
-            if (ty < 0 || ty >= n) continue;                 // no vertical wrap (poles)
-            int dsty = (int) Math.floor((ty * GE_TILE_PX - cyw) * s + scy);
-            for (int tx = minTx; tx <= maxTx; tx++) {
-                int wx = ((tx % n) + n) % n;                 // longitude wraps
-                int dstx = (int) Math.floor((tx * GE_TILE_PX - cxw) * s + scx);
-                BufferedImage img = getTile(layer, z, wx, ty);
-                if (img != null) {
-                    g2.drawImage(img, dstx, dsty, dw, dw, null);
-                } else if (base) {
-                    drawTileFallback(g2, z, wx, ty, dstx, dsty, dw);
-                }
-            }
-        }
-        g2.setComposite(oldC);
-        if (oldI != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
-    }
-
-    /**
-     * Day/night terminator over the satellite map: build a small buffer of dark-blue night with
-     * per-pixel alpha = (1 − shade) from the sub-solar geometry (the same Sun the globe uses),
-     * then upscale it as a darkening overlay so the map fades into night exactly where the globe does.
-     */
-    private void drawTileDayNight(Graphics2D g2, int W, int H, int z, double s,
-                                  double cxw, double cyw, int n, float alpha) {
-        final int LW = 256, LH = 144;
-        if (geLightBuf == null) geLightBuf = new BufferedImage(LW, LH, BufferedImage.TYPE_INT_ARGB);
-        int[] lm = ((DataBufferInt) geLightBuf.getRaster().getDataBuffer()).getData();
-        double[] sun = earthSunDirGeo();
-        double sunX = sun[0], sunY = sun[1], sunZ = sun[2];
-        SolarEclipse.Path ecl = eclipseNow();
-        SolarEclipse.Geometry eg = ecl != null && simTimeSec > ecl.start() && simTimeSec < ecl.end()
-                ? SolarEclipse.at(simTimeSec) : null;
-        double[] eAxis = eg != null ? eg.axis() : null;
-        double eSM = eg != null ? SolarEclipse.norm(SolarEclipse.sub(eg.moon(), eg.sun())) : 0;
-        double scx = W / 2.0, scy = H / 2.0, span = n * GE_TILE_PX;
-        boolean anyNight = false;
-        for (int j = 0; j < LH; j++) {
-            double sy = (j + 0.5) / LH * H;
-            double myn = (cyw + (sy - scy) / s) / span;                 // mercator y in [0,1]
-            double lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * myn)));
-            double cLat = Math.cos(lat), sLat = Math.sin(lat);
-            for (int i = 0; i < LW; i++) {
-                double sx = (i + 0.5) / LW * W;
-                double lon = ((cxw + (sx - scx) / s) / span) * 2 * Math.PI - Math.PI;
-                double dot = (cLat * Math.cos(lon)) * sunX + (cLat * Math.sin(lon)) * sunY + sLat * sunZ;
-                double day = smoothstep(-0.12, 0.12, dot);
-                if (eg != null && dot > 0) day *= SolarEclipse.sunlightAt(eg, eAxis, eSM, lat, lon);
-                int a = (int) ((1 - (0.30 + 0.70 * day)) * 255);        // night floor 0.30
-                if (a > 0) anyNight = true;
-                lm[j * LW + i] = (a << 24) | 0x0A1226;                  // dark night-blue tint
-            }
-        }
-        if (!anyNight) return;                                          // fully daylit: no overlay
-        Composite oldC = g2.getComposite();
-        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-        Object oldI = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g2.drawImage(geLightBuf, 0, 0, W, H, null);
-        g2.setComposite(oldC);
-        if (oldI != null) g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
-    }
-
-    /** While an imagery tile loads, upsample the nearest cached ancestor; else a neutral fill. */
-    private void drawTileFallback(Graphics2D g2, int z, int x, int y, int dx, int dy, int dw) {
-        for (int k = 1; k <= 6; k++) {
-            int pz = z - k;
-            if (pz < 0) break;
-            int mask = (1 << k) - 1, sub = GE_TILE_PX >> k;
-            if (sub < 1) break;
-            BufferedImage p = tileCache.get(tileKey(LYR_IMAGERY, pz, x >> k, y >> k));
-            if (p != null) {
-                int ox = (x & mask) * sub, oy = (y & mask) * sub;
-                g2.drawImage(p, dx, dy, dx + dw, dy + dw, ox, oy, ox + sub, oy + sub, null);
-                return;
-            }
-        }
-        g2.setColor(new Color(26, 34, 48));
-        g2.fillRect(dx, dy, dw, dw);
-    }
-
-    /** Cached tile, or null (kicking off an async fetch on first miss). */
-    private BufferedImage getTile(int layer, int z, int x, int y) {
-        long k = tileKey(layer, z, x, y);
-        BufferedImage im = tileCache.get(k);
-        if (im != null) return im;
-        requestTile(layer, z, x, y, k);
-        return null;
-    }
-
-    private void requestTile(int layer, int z, int x, int y, long k) {
-        Long ft = tileFailAt.get(k);
-        if (ft != null && System.currentTimeMillis() - ft < 5000) return;   // brief back-off after a failure
-        if (tileLoading.size() > 200 || !tileLoading.add(k)) return;        // already loading / flood guard
-        ensureTilePool();
-        Runnable body = () -> {
-            try {
-                BufferedImage im = loadTileBlocking(layer, z, x, y);
-                if (im != null) {
-                    tileCache.put(k, im);
-                    tileFailAt.remove(k);
-                    tileFailStreak = 0;
-                    tilesReachable = true;
-                } else {
-                    tileFailAt.put(k, System.currentTimeMillis());
-                }
-            } catch (Throwable t) {
-                tileFailAt.put(k, System.currentTimeMillis());
-                if (layer == LYR_IMAGERY && ++tileFailStreak > 8) tilesReachable = false;
-            } finally {
-                tileLoading.remove(k);
-                if (earthExplorerActive) repaint();
-            }
-        };
-        // Priority: satellite base first, then place labels, then roads; newest view first within a layer.
-        ((ThreadPoolExecutor) tilePool).execute(new TileTask(layer, tileSeq.incrementAndGet(), body));
-    }
-
-    private final AtomicLong tileSeq = new AtomicLong();
-
-    /** A prioritised fetch job: lower {@code layer} runs first; ties break to the most recent request. */
-    private static final class TileTask implements Runnable, Comparable<TileTask> {
-        final int layer; final long seq; final Runnable body;
-        TileTask(int layer, long seq, Runnable body) { this.layer = layer; this.seq = seq; this.body = body; }
-        @Override public void run() { body.run(); }
-        @Override public int compareTo(TileTask o) {
-            if (layer != o.layer) return Integer.compare(layer, o.layer);   // imagery(0) < places(1) < roads(2)
-            return Long.compare(o.seq, seq);                                // newer request first
-        }
-    }
-
-    /** Lazily build the fetch pool (imagery-first, newest-view-first), disk-writer and shared
-     *  HTTP/2 client. Called only from the EDT (paint), so no init race. */
-    private void ensureTilePool() {
-        if (tilePool != null) return;
-        ThreadPoolExecutor ex = new ThreadPoolExecutor(16, 16, 30, TimeUnit.SECONDS,
-                new PriorityBlockingQueue<>(256), r -> {
-            Thread t = new Thread(r, "earth-tile-fetch");
-            t.setDaemon(true);
-            return t;
-        });
-        ex.allowCoreThreadTimeOut(true);
-        tilePool = ex;
-        tileDiskPool = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "earth-tile-disk");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            return t;
-        });
-        tileHttp = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)          // multiplex many tiles over few connections
-                .connectTimeout(Duration.ofSeconds(6))
-                .build();
-        tileCacheDir = new File(System.getProperty("java.io.tmpdir", "."), "astro-earth-tiles");
-    }
-
-    private final Map<Long, Long> tileFailAt = new ConcurrentHashMap<>();
-
-    /** Fetch one layer's tile from disk cache or the network (blocking; runs on a worker thread).
-     *  Uses the shared HTTP/2 client for connection reuse, and writes the disk cache off-thread so
-     *  the decoded tile reaches the screen without waiting on disk I/O. */
-    private BufferedImage loadTileBlocking(int layer, int z, int x, int y) throws Exception {
-        String ext = layer == LYR_IMAGERY ? ".jpg" : ".png";
-        File cf = (tileCacheDir != null) ? new File(tileCacheDir, layer + "/" + z + "/" + x + "_" + y + ext) : null;
-        if (cf != null && cf.isFile()) {
-            try { BufferedImage im = ImageIO.read(cf); if (im != null) return im; } catch (Exception ignore) { }
-        }
-        String url = GE_LAYER_URL[layer] + z + "/" + y + "/" + x;   // ArcGIS order is {z}/{y}/{x}
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .header("User-Agent", "Orrerium/1.0 (Earth Explorer)")
-                .timeout(Duration.ofSeconds(12))
-                .GET().build();
-        HttpResponse<byte[]> resp = tileHttp.send(req, HttpResponse.BodyHandlers.ofByteArray());
-        if (resp.statusCode() != 200) throw new java.io.IOException("HTTP " + resp.statusCode());
-        byte[] bytes = resp.body();
-        BufferedImage im = ImageIO.read(new ByteArrayInputStream(bytes));
-        if (im != null && cf != null) {
-            final File f = cf;
-            tileDiskPool.submit(() -> {
-                try { f.getParentFile().mkdirs(); Files.write(f.toPath(), bytes); } catch (Exception ignore) { }
-            });
-        }
-        return im;
-    }
-
-    /** Explorer overlays: just the controls hint and the imagery attribution — the position and
-     *  scale live on the existing scale ruler, not in a separate panel. */
-    private void drawEarthExplorerHud(Graphics2D g2, int W, int H, double tileAlpha) {
+    /** The globe's controls hint (its position and scale are on the scale ruler). */
+    private void drawEarthExplorerHud(Graphics2D g2, int W, int H) {
         float fade = (float) Math.max(0.0, Math.min(1.0, geTransition));   // fly-in fade of the UI
         if (fade <= 0.02f) return;
         float rowSize = switch (uiSize) { case SMALL -> 10f; case LARGE -> 13f; default -> 11f; };
@@ -6723,7 +6350,7 @@ public class SolarSystemSimulation extends JPanel
         Font oldFont = g2.getFont();
 
         // Bottom hint bar.
-        String hint = "Drag to pan  •  Scroll to zoom  •  L labels  •  Esc to exit";
+        String hint = "Drag to pan  •  Scroll to zoom  •  V sky from here  •  Esc to exit";
         g2.setFont(oldFont.deriveFont(Font.PLAIN, rowSize));
         FontMetrics hfm = g2.getFontMetrics();
         int hw = hfm.stringWidth(hint) + 24;
@@ -6733,56 +6360,36 @@ public class SolarSystemSimulation extends JPanel
         g2.setColor(new Color(210, 225, 245, (int) (255 * fade)));
         g2.drawString(hint, hx + 12, hy + hfm.getAscent() + 5);
 
-        // Imagery attribution (required when satellite tiles are on screen).
-        if (tileAlpha > 0.05) {
-            String attrib = GE_TILE_ATTRIB;
-            int aw = hfm.stringWidth(attrib) + 12;
-            int ax = W - aw - 8, ay = hy - hfm.getHeight() - 6;
-            g2.setColor(new Color(0, 0, 0, (int) (150 * tileAlpha)));
-            g2.fillRoundRect(ax, ay, aw, hfm.getHeight() + 6, 8, 8);
-            g2.setColor(new Color(220, 228, 240, (int) (210 * tileAlpha)));
-            g2.drawString(attrib, ax + 6, ay + hfm.getAscent() + 3);
-        }
         g2.setFont(oldFont);
     }
 
-    // ---- Solar eclipse overlay on the explorer ----
+    // ---- Solar eclipse overlay on the globe ----
 
     /**
-     * Panel position of a geodetic point (deg) in the explorer, or null when it is on the far
-     * side of the globe. Uses the globe's orthographic projection (with its entry roll) while
-     * the globe shows, and the Web-Mercator tile map once the tiles have taken over.
+     * Panel position of a geodetic point (deg) on the globe, or null when it is on the far side,
+     * beyond the horizon.
      */
-    private double[] geProject(double latDeg, double lonDeg, int W, int H, double tileAlpha) {
-        if (tileAlpha < 0.5) {
-            double phi0 = Math.toRadians(geLat), lam0 = Math.toRadians(geLon);
-            double cP = Math.cos(phi0), sP = Math.sin(phi0), cL = Math.cos(lam0), sL = Math.sin(lam0);
-            double la = Math.toRadians(latDeg), lo = Math.toRadians(lonDeg);
-            double px = Math.cos(la) * Math.cos(lo), py = Math.cos(la) * Math.sin(lo), pz = Math.sin(la);
-            double depth = px * cP * cL + py * cP * sL + pz * sP;
-            double k = geEyeK();
-            if (depth < 1 / k) return null;                          // beyond the horizon
-            double x = -px * sL + py * cL;                          // · east
-            double y = -px * sP * cL - py * sP * sL + pz * cP;      // · north
-            double roll = geRoll0 * (1.0 - smoothstep(1.0, GE_GLOBE_MAX, geZoom));
-            double cR = Math.cos(roll), sR = Math.sin(roll);
-            double x0 = x * cR + y * sR, y0 = -x * sR + y * cR;
-            double R = FOCAL_K * H / (k - depth);                   // the pinhole at the eye
-            return new double[]{W * 0.5 + x0 * R, H * 0.5 - y0 * R};
-        }
-        double zf = mercatorZoomFor(geZoom, geLat, Math.min(W, H) * 0.5);
-        double world = Math.pow(2, zf) * GE_TILE_PX;
-        double dLon = ((lonDeg - geLon) % 360 + 540) % 360 - 180;   // nearest copy of the point
-        return new double[]{W * 0.5 + dLon / 360.0 * world, H * 0.5 + (mercatorY(latDeg) - mercatorY(geLat)) * world};
+    private double[] geProject(double latDeg, double lonDeg, int W, int H) {
+        double phi0 = Math.toRadians(geLat), lam0 = Math.toRadians(geLon);
+        double cP = Math.cos(phi0), sP = Math.sin(phi0), cL = Math.cos(lam0), sL = Math.sin(lam0);
+        double la = Math.toRadians(latDeg), lo = Math.toRadians(lonDeg);
+        double px = Math.cos(la) * Math.cos(lo), py = Math.cos(la) * Math.sin(lo), pz = Math.sin(la);
+        double depth = px * cP * cL + py * cP * sL + pz * sP;
+        double k = geEyeK();
+        if (depth < 1 / k) return null;
+        double x = -px * sL + py * cL;                          // · east
+        double y = -px * sP * cL - py * sP * sL + pz * cP;      // · north
+        double R = FOCAL_K * H / (k - depth);                   // the pinhole at the eye
+        return new double[]{W * 0.5 + x * R, H * 0.5 - y * R};
     }
 
     /** Polyline through the projected points, broken wherever a point is hidden or jumps. */
-    private void strokeGeoLine(Graphics2D g2, java.util.List<double[]> pts, int W, int H, double tileAlpha) {
+    private void strokeGeoLine(Graphics2D g2, java.util.List<double[]> pts, int W, int H) {
         Path2D.Double path = new Path2D.Double();
         double[] prev = null;
         double jump = Math.max(W, H) * 0.5;
         for (double[] ll : pts) {
-            double[] q = ll == null ? null : geProject(ll[0], ll[1], W, H, tileAlpha);
+            double[] q = ll == null ? null : geProject(ll[0], ll[1], W, H);
             if (q == null) { prev = null; continue; }
             if (prev == null || Math.hypot(q[0] - prev[0], q[1] - prev[1]) > jump) path.moveTo(q[0], q[1]);
             else path.lineTo(q[0], q[1]);
@@ -6808,10 +6415,10 @@ public class SolarSystemSimulation extends JPanel
      * The eclipse on the map: the band of totality (or annularity) between its limits, the
      * central line ticked every 10 minutes (UTC), the limits of the partial phase, the point
      * under the Sun–Moon line right now, and an info box with the local circumstances at the
-     * map centre. The shadow itself is in the globe's and the map's lighting.
+     * globe's centre. The shadow itself is in the globe's lighting.
      */
     private void drawEclipseOverlay(Graphics2D g2, int W, int H, SolarEclipse.Path ecl,
-                                    SolarEclipse.Geometry eg, double tileAlpha) {
+                                    SolarEclipse.Geometry eg) {
         float fade = (float) Math.max(0.0, Math.min(1.0, geTransition));
         if (fade <= 0.02f) return;
         Object oldAA = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
@@ -6826,8 +6433,8 @@ public class SolarSystemSimulation extends JPanel
         for (int i = 0; i + 1 < cs.size(); i++) {
             SolarEclipse.Sample a = cs.get(i), b = cs.get(i + 1);
             if (a.north() == null || a.south() == null || b.north() == null || b.south() == null) continue;
-            double[] p1 = geProject(a.north()[0], a.north()[1], W, H, tileAlpha), p2 = geProject(b.north()[0], b.north()[1], W, H, tileAlpha);
-            double[] p3 = geProject(b.south()[0], b.south()[1], W, H, tileAlpha), p4 = geProject(a.south()[0], a.south()[1], W, H, tileAlpha);
+            double[] p1 = geProject(a.north()[0], a.north()[1], W, H), p2 = geProject(b.north()[0], b.north()[1], W, H);
+            double[] p3 = geProject(b.south()[0], b.south()[1], W, H), p4 = geProject(a.south()[0], a.south()[1], W, H);
             if (p1 == null || p2 == null || p3 == null || p4 == null) continue;
             double span = Math.max(Math.hypot(p1[0] - p3[0], p1[1] - p3[1]), Math.hypot(p2[0] - p4[0], p2[1] - p4[1]));
             if (span > Math.max(W, H)) continue;                    // wrapped across the map seam
@@ -6839,15 +6446,15 @@ public class SolarSystemSimulation extends JPanel
         for (SolarEclipse.Sample c : cs) { north.add(c.north()); south.add(c.south()); centre.add(c.centre()); }
         g2.setColor(new Color(band.getRed(), band.getGreen(), band.getBlue(), (int) (230 * fade)));
         g2.setStroke(new BasicStroke(1.6f));
-        strokeGeoLine(g2, north, W, H, tileAlpha);
-        strokeGeoLine(g2, south, W, H, tileAlpha);
+        strokeGeoLine(g2, north, W, H);
+        strokeGeoLine(g2, south, W, H);
         g2.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{6f, 4f}, 0f));
-        strokeGeoLine(g2, centre, W, H, tileAlpha);
+        strokeGeoLine(g2, centre, W, H);
         // Partial-phase limits (where they exist; elsewhere the penumbra runs off the limb).
         g2.setColor(new Color(230, 230, 240, (int) (120 * fade)));
         g2.setStroke(new BasicStroke(1.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 1f, new float[]{2f, 4f}, 0f));
-        strokeGeoLine(g2, ecl.partialNorth(), W, H, tileAlpha);
-        strokeGeoLine(g2, ecl.partialSouth(), W, H, tileAlpha);
+        strokeGeoLine(g2, ecl.partialNorth(), W, H);
+        strokeGeoLine(g2, ecl.partialSouth(), W, H);
         g2.setStroke(oldS);
 
         // Times along the central line, every 10 minutes.
@@ -6857,7 +6464,7 @@ public class SolarSystemSimulation extends JPanel
         for (SolarEclipse.Sample c : cs) {
             long sec = Math.floorMod(Math.round(c.t()) + 43_200L, 86_400L);
             if (sec % 600 >= 60) continue;                           // samples are a minute apart
-            double[] q = geProject(c.centre()[0], c.centre()[1], W, H, tileAlpha);
+            double[] q = geProject(c.centre()[0], c.centre()[1], W, H);
             if (q == null || q[0] < 0 || q[1] < 0 || q[0] > W || q[1] > H) continue;
             g2.fill(new Ellipse2D.Double(q[0] - 2, q[1] - 2, 4, 4));
             g2.drawString(hhmmss(c.t()).substring(0, 5), (float) q[0] + 5, (float) q[1] - 4);
@@ -6873,7 +6480,7 @@ public class SolarSystemSimulation extends JPanel
                 Path2D.Double fp = new Path2D.Double();
                 boolean first = true;
                 for (double[] ll : SolarEclipse.footprint(eg)) {
-                    double[] q = geProject(ll[0], ll[1], W, H, tileAlpha);
+                    double[] q = geProject(ll[0], ll[1], W, H);
                     if (q == null) continue;
                     if (first) fp.moveTo(q[0], q[1]); else fp.lineTo(q[0], q[1]);
                     first = false;
@@ -6887,7 +6494,7 @@ public class SolarSystemSimulation extends JPanel
                     g2.draw(fp);
                     g2.setStroke(oldS);
                 }
-                double[] q = geProject(now[0], now[1], W, H, tileAlpha);
+                double[] q = geProject(now[0], now[1], W, H);
                 if (q != null) {
                     g2.setColor(new Color(255, 255, 255, (int) (230 * fade)));
                     g2.setStroke(new BasicStroke(1.5f));
@@ -6897,7 +6504,7 @@ public class SolarSystemSimulation extends JPanel
             }
         }
 
-        // Info box: the eclipse, now, and the local circumstances at the map centre.
+        // Info box: the eclipse, now, and the local circumstances at the globe's centre.
         if (Math.abs(geLat - eclLocalLat) > 0.02 || Math.abs(geLon - eclLocalLon) > 0.02 || eclLocalPath != ecl) {
             eclLocal = SolarEclipse.local(ecl, geLat, geLon);
             eclLocalLat = geLat; eclLocalLon = geLon; eclLocalPath = ecl;
@@ -6917,7 +6524,7 @@ public class SolarSystemSimulation extends JPanel
         lines.add(ge);
         lines.add("Now " + hhmmss(simTimeSec) + " UTC" + (now != null ? ", central line at " + latLon(now) : ""));
         double[] L = eclLocal;
-        String here = "Map centre: ";
+        String here = "Globe centre: ";
         if (L == null || Double.isNaN(L[0])) here += "no eclipse here";
         else {
             here += "partial " + hhmmss(L[0]).substring(0, 5) + "–" + hhmmss(L[4]).substring(0, 5)
@@ -7005,6 +6612,69 @@ public class SolarSystemSimulation extends JPanel
         return 0.0;
     }
     private double minEyeDistanceMeters() { return followedRadiusMeters() * MIN_EYE_RADII; }
+
+    /** True in the ordinary view with nothing followed: the camera is then aimed at the Sun (or the barycentre, beside it). */
+    private boolean aimedAtSun() {
+        return !(cameraFocusIndex >= 0 && (followingPlanet || followingMoon)) && !steering() && !lessonActive()
+                && cinema == null && !cinematicFrame && shot == null && !missionPlayer.controlsCamera();
+    }
+
+    /** Radius (m) of the body the wheel moves the eye toward: the one followed, else the Sun; 0 when it is neither. */
+    double aimedRadiusMeters() { return aimedAtSun() ? SUN_RADIUS_M : followedRadiusMeters(); }
+
+    /**
+     * Keep the eye out of every body while the user has the camera: not only the one it is aimed
+     * at, but one it backs into (scrolling away from a moon toward its planet) or is swept
+     * through by a turn of the view. The eye stays on its line of sight and is moved along it to
+     * the body's near or far side: the way it is going, or the nearer of the two when it is at
+     * rest, so that it slides over the body. Scripted cameras are left alone.
+     */
+    private void keepClearOfBodies() {
+        if (steering() || cinema != null || cinematicFrame || shot != null || (lessonActive() && lessonSteer)) return;
+        double f = focalPx() / METERS_TO_PIXELS, d = f / currentZoom;
+        double goal = !Double.isNaN(zoomGoal) ? f / zoomGoal : autoZoomEnabled && targetZoom > 0 ? f / targetZoom : d;
+        int way = goal > d * (1 + 1e-6) ? 1 : goal < d * (1 - 1e-6) ? -1 : 0;
+        double at = clearDistance(d, way);
+        if (at != d) currentZoom = f / at;
+        if (!Double.isNaN(zoomGoal)) {
+            double g = clearDistance(goal, way);
+            if (g != goal) targetZoom = zoomGoal = f / g;
+        }
+    }
+
+    /** The eye distance (m) nearest {@code d}, toward {@code way} (+1 farther, −1 nearer, 0 either), that is outside every body. */
+    double clearDistance(double d, int way) {
+        for (int pass = 0; pass < 4; pass++) {                      // (out of one may be into its neighbour)
+            double was = d;
+            d = clearOf(d, way, sunBarycenterX, sunBarycenterY, 0, SUN_RADIUS_M);
+            for (int i = 0; i < NAMES.length; i++) {
+                double x = planetX[i] + sunBarycenterX, y = planetY[i] + sunBarycenterY, z = planetZ[i], k = drawnSize(i);
+                d = clearOf(d, way, x, y, z, RADIUS_M[i] * k);
+                double ex = camX + viewSinY * viewSinP * d - x, ey = camY + viewCosY * viewSinP * d - y, ez = camZ + viewCosP * d - z;
+                if (ex * ex + ey * ey + ez * ez > 1e22) continue;    // no moon is so far from its planet
+                for (int m = 0; m < MOON_NAMES[i].length; m++) {
+                    double[] r = moonRelPos(i, m);
+                    d = clearOf(d, way, x + r[0], y + r[1], z + r[2], MOON_RADIUS_M[i][m] * k);
+                }
+            }
+            if (d == was) break;
+        }
+        return d;
+    }
+
+    /** {@link #clearDistance} for one sphere (world axes, m). */
+    private double clearOf(double d, int way, double x, double y, double z, double radius) {
+        double r = MIN_EYE_RADII * radius, dx = x - camX, dy = y - camY, dz = z - camZ;
+        double along = dx * viewSinY * viewSinP + dy * viewCosY * viewSinP + dz * viewCosP;
+        double c2 = dx * dx + dy * dy + dz * dz, h2 = r * r - (c2 - along * along);
+        if (h2 <= 0) return d;                                       // the line of sight misses it
+        double h = Math.sqrt(h2), near = along - h, far = along + h;
+        if (d <= near * (1 + 1e-9) || d >= far * (1 - 1e-9)) return d;
+        // A spacecraft at a body's surface is framed from as close as the mission likes.
+        if (c2 < r * r && missionPlayer.controlsCamera()) return d;
+        if (near <= 0) return far;
+        return way > 0 || way == 0 && d > along ? far : near;
+    }
 
     /**
      * On-screen radius (px) of a sphere of radius {@code r} (m) centred at a world point: the
@@ -8903,8 +8573,7 @@ public class SolarSystemSimulation extends JPanel
         // appropriate to the current zoom: AU out at planetary scales, kilometres closer in,
         // metres when zoomed onto a surface. A second line always shows the light-travel time
         // across the bar (light-hours down to light-nanoseconds), so "ls" is covered too.
-        // In the Earth Explorer the on-screen scale is set by geZoom (globe and tile views share the
-        // same ground scale by construction), so the same ruler reads out km/m across the surface.
+        // On the eclipse globe the scale is set by geZoom, so the same ruler reads out km across the ground.
         double pixelsPerMeter = earthExplorerActive
                 ? (Math.min(getWidth(), getHeight()) * 0.5 * geZoom) / RADIUS_M[EARTH_INDEX]
                 : METERS_TO_PIXELS * currentZoom;
@@ -8931,7 +8600,7 @@ public class SolarSystemSimulation extends JPanel
         }
 
         String distanceLabel = formatScaleCount(niceCount, unitName);
-        // Second line: light-travel time normally, or the surface coordinates in the explorer.
+        // Second line: light-travel time normally, or the coordinates under the eclipse globe's centre.
         String timeLightLabel;
         if (earthExplorerActive) {
             timeLightLabel = String.format("%.4f°%s  %.4f°%s",
@@ -8940,9 +8609,7 @@ public class SolarSystemSimulation extends JPanel
         } else {
             timeLightLabel = formatLightTime(scaleMeters);
         }
-        String caption = earthExplorerActive
-                ? (geZoom > GE_GLOBE_MAX ? (tilesReachable ? "EARTH · ESRI" : "EARTH · OFFLINE") : "EARTH")
-                : "SCALE";
+        String caption = earthExplorerActive ? "EARTH" : "SCALE";
 
         // Modern panel: soft shadow, gradient fill, subtle accent border
         int panelWidth = 200;
@@ -8992,7 +8659,7 @@ public class SolarSystemSimulation extends JPanel
         int auLabelWidth = fmB.stringWidth(distanceLabel);
         g2.drawString(distanceLabel, barStartX + (int) (scalePixels / 2) - auLabelWidth / 2, barY - 7);
 
-        // Second line below the bar: light-time (centred) or coordinates (left-aligned) in the explorer.
+        // Second line below the bar: light-time (centred) or coordinates (left-aligned) on the eclipse globe.
         g2.setFont(oldFont.deriveFont(Font.PLAIN, 10f));
         g2.setColor(new Color(160, 180, 215));
         FontMetrics fmP = g2.getFontMetrics();
@@ -9563,10 +9230,10 @@ public class SolarSystemSimulation extends JPanel
     /*
      * Idle frames. With the clock paused and nothing moving, every frame would paint exactly the
      * same picture, so the animation timer skips those paints: no CPU, GPU or fan for a still
-     * scene. A frame is painted whenever the clock runs; a lesson, the sky view, the Earth
-     * explorer or a mission is up; the camera, zoom, view angle, selection or window changed;
+     * scene. A frame is painted whenever the clock runs; a lesson, the sky view, the eclipse
+     * globe or a mission is up; the camera, zoom, view angle, selection or window changed;
      * or there was mouse or keyboard input anywhere in the app in the last 1.5 s (which covers
-     * every menu, button and toggle). Explicit repaint() calls (a texture or map tile arriving)
+     * every menu, button and toggle). Explicit repaint() calls (a texture arriving)
      * are never skipped, and even a still scene repaints twice a second as a safety net.
      */
     private static volatile long lastInputNanos = System.nanoTime();
@@ -10032,7 +9699,7 @@ public class SolarSystemSimulation extends JPanel
     /**
      * Menu item whose accelerator is only shown, not bound. The plain-letter keys belong to
      * {@link #handleGlobalKey}, which gives them other meanings in the sky view, the Earth
-     * Explorer and lessons; a real binding would also fire while typing in the search box.
+     * eclipse globe and lessons; a real binding would also fire while typing in the search box.
      */
     static class KeyHintMenuItem extends JMenuItem {
         KeyHintMenuItem(String text, int keyCode) {
@@ -10162,7 +9829,7 @@ public class SolarSystemSimulation extends JPanel
                 java.time.LocalDateTime.of(2025, 3, 3, 18, 20), null, 120);             // just after sunset, looking west
         skyViewActive = false;
 
-        // O–P) The 2024 total solar eclipse on the Earth Explorer globe: the path of totality
+        // O–P) The 2024 total solar eclipse on the globe: the path of totality
         //      and its limits, the partial-phase limits, and the shadow in the lighting.
         double t2024 = java.time.LocalDateTime.of(2024, 4, 8, 18, 17).toEpochSecond(java.time.ZoneOffset.UTC)
                 - J2000_INSTANT.getEpochSecond();
@@ -10544,7 +10211,7 @@ public class SolarSystemSimulation extends JPanel
     private boolean lensEasing;
     /** The labels and orbits the view had before the shot (a shot shows its script's: none unless it asks). */
     private boolean shotLabels0, shotOrbits0;
-    /** Whether the last frame painted was the 3-D view (not the sky or the Earth explorer): its exposure is one to adapt from. */
+    /** Whether the last frame painted was the 3-D view (not the sky or the eclipse globe): its exposure is one to adapt from. */
     private boolean lastPaint3D;
 
     boolean playingShot() { return shot != null; }

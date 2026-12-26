@@ -402,8 +402,9 @@ final class GroundSky {
 
     static double altAt(int j) { double y = j / (double) (ALT_N - 1); return Math.PI / 2 * y * y; }
 
+    /** The tables made so far, by altitude: all 441 are 25 MB, and making one takes milliseconds. */
     private final Map<Integer, float[]> tables = new LinkedHashMap<>(64, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<Integer, float[]> e) { return size() > 64; }
+        @Override protected boolean removeEldestEntry(Map.Entry<Integer, float[]> e) { return size() > 512; }
     };
 
     /** The sky lit by a unit source at altitude node {@code k} (azimuth 0): [alt row][Δaz column][channel]. */

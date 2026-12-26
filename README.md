@@ -26,7 +26,7 @@ Juno from JPL's trajectories, and the Moon missions from Apollo 8 to Artemis II 
 back in 3-D with a mission timeline. There is a **Lambert transfer planner** with porkchop
 plots, a **sky-events finder** (conjunctions, oppositions, elongations, transits,
 occultations, meteor showers, eclipses), and a **light-time** view that shows where things
-appear from Earth. **Solar eclipses** are drawn on the Earth Explorer globe: the path of
+appear from Earth. **Solar eclipses** are drawn on a globe of the Earth: the path of
 totality with its limits, the moving shadow, and the local circumstances anywhere. The paths
 are within about 1 km of NASA's.
 
@@ -532,58 +532,28 @@ anti-sunward ion + dust tail as they near the Sun, drawn at true physical scale.
 Pair this with **Simulation → Go to date…**: e.g. jump to `1986-02-09` to watch
 1P/Halley round the Sun with its tail.
 
-## Earth Explorer (zoom in like Google Earth)
-
-Click **Earth** to follow it, then **scroll in**: once Earth fills the frame the
-view smoothly flies into the *Earth Explorer* — a Google-Earth-style globe you
-can keep zooming into, all the way to **street level**.
-
-- **Far out** it's a globe hanging in the solar system: the full-resolution local
-  Earth map, ray-cast through the same perspective camera as the solar view (zooming lowers
-  the eye toward the ground, so the horizon closes in) and lit by the Sun with a **date-accurate
-  day/night terminator**, city lights on the night side, and drifting clouds. The
-  terminator comes from the apparent Sun of the ephemeris (precession, nutation, sidereal
-  time), so the equation of time and the true declination are in it.
-- **From ~3000 km across**, the globe cross-fades into **streamed satellite
-  imagery** (Esri World Imagery, Web-Mercator tiles) so you can dive down to
-  buildings and streets — the globe view and the flat map are one continuous zoom.
-- The satellite map keeps the **same day/night terminator** (the night side dims
-  and takes a cool cast, tracking the real Sun) and carries **Google-Maps-style
-  labels** — place names, country boundaries and roads/street names overlaid on
-  the imagery.
-
-- During a **solar eclipse** the Moon's shadow darkens the globe and the map, with the path
-  of totality drawn over them (see [Solar eclipses on the globe](#solar-eclipses-on-the-globe)).
-
-Controls: **drag** to pan, **scroll** to zoom, **arrow keys** to move,
-**`+`/`-`** to zoom, **`L`** toggle map labels, **`S`/`C`/`I`** toggle
-shading / clouds / night lights. **Scroll all the way back out** (or press
-**`Esc`**) to fly back to the solar-system view, still following Earth.
-
-Notes:
-- The globe view is fully offline; drop in a higher-resolution
-  `assets/textures/earth_diffuse.jpg` for a sharper globe.
-- Street-level detail streams tiles over the internet from
-  [Esri World Imagery](https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9)
-  (© Esri, Maxar, Earthstar Geographics) and is cached on disk under the system
-  temp dir. Without a connection the globe still works; deep zoom falls back to
-  the last imagery it could load.
-
 ## Solar eclipses on the globe
 
-![The 2024 total solar eclipse on the Earth Explorer globe at 18:41 UTC](docs/img/eclipse_globe.png)
+![The 2024 total solar eclipse on the globe at 18:41 UTC](docs/img/eclipse_globe.png)
 
 **Simulation → Next solar eclipse on the globe** (or select a solar eclipse in **Next events**
-and press **Path of the shadow on the globe**) jumps to greatest eclipse and opens the Earth
-Explorer over it. Any solar eclipse within an hour of the sim time is drawn the same way while
-you are in the explorer, so you can also scrub or run the clock through one.
+and press **Path of the shadow on the globe**) jumps to greatest eclipse and opens a globe of
+the Earth over it. Run or scrub the clock and the shadow moves; any solar eclipse within an
+hour of the sim time is drawn while the globe is open.
+
+The globe is the local full-resolution Earth map, ray-cast through a perspective camera, with
+clouds, city lights and the day/night terminator of the ephemeris's apparent Sun (precession,
+nutation, sidereal time). It needs no internet connection. **Drag** or the **arrow keys** turn it,
+**scroll** or **`+`/`-`** move nearer and farther, **`S`/`C`/`I`** toggle shading, clouds and night
+lights, **`V`** opens the sky seen from the point under its centre, and **`Esc`** (or scrolling
+all the way out) goes back to the solar system.
 
 - **The path** of totality or annularity: the band between its northern and southern limits,
   the central line with its time every 10 minutes (UTC), and the limits of the partial phase.
 - **The shadow** is in the lighting. Each point gets the fraction of the Sun's light the
   Moon leaves it, with the Sun limb-darkened (I(μ) = 1 − 0.6(1 − μ)), so the penumbra deepens
   toward the umbra, and the umbra's footprint is outlined.
-- **Local circumstances** at the map centre: the partial phase, the time and obscuration of
+- **Local circumstances** at the globe's centre: the partial phase, the time and obscuration of
   maximum, and how long totality or annularity lasts there.
 
 `SolarEclipse` works from what an observer sees, not from Besselian elements. At each
@@ -609,7 +579,7 @@ come from JPL DE405, which agrees to 0.3 km. The 2024 ones come from the older
 VSOP87/ELP2000-85, which agrees to about 1 km. With the Meeus-truncated Moon used before,
 the path was 25 km and 45 s off.
 
-The explorer's day/night terminator now uses the same apparent Sun. It used to follow a
+The globe's day/night terminator now uses the same apparent Sun. It used to follow a
 sine-law declination with no equation of time, which put it up to 4° off.
 
 ## The real star field
@@ -654,8 +624,8 @@ eye or a camera would. The planets and stars then go dark, and the disc shows it
 
 Press **`K`** (or **View → Sky from Earth…**) to stand on Earth and look up — at the
 sim's date and time, from any place (**`L`** or **View → Observer location…**, with
-presets from Greenwich to Mauna Kea; inside the Earth Explorer, **`V`** looks up from
-the point under the map centre). It is a full planetarium driven by the same
+presets from Greenwich to Mauna Kea; on the eclipse globe, **`V`** looks up from
+the point under its centre). It is a full planetarium driven by the same
 ephemerides as the 3-D view, with the reductions an observatory would use:
 light-time, annual aberration, topocentric parallax (up to a degree for the Moon —
 what makes eclipses local), precession and nutation to the true equator of date,
@@ -801,7 +771,7 @@ that every solution, propagated exactly, lands on its target. It also checks the
 - eclipses.
 
 Clicking an event jumps the clock there; **See it from Earth** opens the Sky-from-Earth view
-on it. For a solar eclipse, **Path of the shadow on the globe** opens it in the Earth Explorer
+on it. For a solar eclipse, **Path of the shadow on the globe** opens it there
 (see [Solar eclipses on the globe](#solar-eclipses-on-the-globe)).
 
 Geocentric positions are light-time corrected. A transit is an inferior conjunction whose
