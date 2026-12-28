@@ -6,6 +6,8 @@ text becomes the GitHub release notes and the app's *What's new* window.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
 ### New
 - Orrerium keeps itself up to date: it downloads new versions in the background and installs them when you restart or quit. Turn this off in Help > Update automatically.
 - Help > What's new lists the changes in each version.
