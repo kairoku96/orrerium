@@ -179,12 +179,16 @@ final class CinemaMode {
 
     // ------------------------------------------------------------------------------- drawing
 
+    /** Only the film's picture between its bars, for a picture of it. */
+    boolean bare;
+
     /** The bars and the player, over the finished frame. */
     void paint(Graphics2D g, int w, int h) {
         int[] fr = frame(w, h);
         g.setColor(Color.BLACK);
         if (fr[1] > 0) { g.fillRect(0, 0, w, fr[1]); g.fillRect(0, fr[1] + fr[3], w, h - fr[1] - fr[3]); }
         if (fr[0] > 0) { g.fillRect(0, 0, fr[0], h); g.fillRect(fr[0] + fr[2], 0, w - fr[0] - fr[2], h); }
+        if (bare) return;
 
         Object aa = g.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -285,7 +289,7 @@ final class CinemaMode {
             help = (playing ? "Space pause" : "Space play") + "   ←/→ 1 s   ,/. one frame   Home/End"
                     + (shots.size() > 1 ? "   N/PgUp next/previous shot" : "")
                     + "   L loop   H hide   R render" + (shot().file() != null ? " " + shot().file().getName() : "")
-                    + "   Esc leave";
+                    + "   F11 full screen   Esc leave";
         }
         g.drawString(help, 28, h - 10);
         g.setFont(base);

@@ -690,20 +690,27 @@ final class SkyLight {
      */
     static void discHalo(float[] buf, int w, int y0, int y1, double sx, double sy, double r, double reach,
                          double er, double eg, double eb) {
+        discHalo(GlareField.Area.whole(buf, w, y1), y0, y1, sx, sy, r, reach, er, eg, eb);
+    }
+
+    /** That, at rows [j0, j1) of the pixels {@code a}. */
+    static void discHalo(GlareField.Area a, int j0, int j1, double sx, double sy, double r, double reach,
+                         double er, double eg, double eb) {
+        float[] buf = a.buf();
         double k = HALO * 0.5 / (Math.PI * HALO_R0 * HALO_R0), inv = 1 / (HALO_R0 * HALO_R0);
         double plane = r > 0 ? HALO / (Math.PI * r * r) : Double.POSITIVE_INFINITY;   // per unit of pixel-summed light
-        int x0 = Math.max(0, (int) Math.floor(sx - reach)), x1 = Math.min(w - 1, (int) Math.ceil(sx + reach));
+        int x0 = a.firstX(sx - reach), x1 = a.lastX(sx + reach);
         double r2 = r * r, reach2 = reach * reach;
-        for (int py = y0; py < y1; py++) {
-            double dy = py + 0.5 - sy, dy2 = dy * dy;
+        for (int py = j0; py < j1; py++) {
+            double dy = a.y(py) - sy, dy2 = dy * dy;
             if (dy2 > reach2) continue;
             for (int px = x0; px <= x1; px++) {
-                double dx = px + 0.5 - sx, d2 = dx * dx + dy2;
+                double dx = a.x(px) - sx, d2 = dx * dx + dy2;
                 if (d2 > reach2) continue;
                 double q = d2 <= r2 ? 1 : 1 + (d2 - r2) * inv;
                 double wgt = k / (q * Math.sqrt(q));
                 if (r > 0) wgt = Math.min(wgt, plane * (0.5 - Math.atan((Math.sqrt(d2) - r) / HALO_R0) / Math.PI));
-                int o = (py * w + px) * 3;
+                int o = (py * a.w() + px) * 3;
                 buf[o] += (float) (er * wgt); buf[o + 1] += (float) (eg * wgt); buf[o + 2] += (float) (eb * wgt);
             }
         }

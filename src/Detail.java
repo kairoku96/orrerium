@@ -8,10 +8,10 @@ import java.awt.image.DataBufferInt;
  */
 final class Detail {
     enum Level {
-        AUTO("Automatic", "Full detail, unless this computer can't keep the motion smooth"),
-        LOW("Low", "Smoothest: moving views are drawn with a quarter of the pixels"),
-        BALANCED("Balanced", "Moving views are drawn with about half the pixels"),
-        HIGH("High", "Full detail always");
+        AUTO("Automatic", "Full detail, unless this computer can't keep the motion smooth. Best for most computers."),
+        LOW("Low", "Smoothest, for slow computers: moving views are drawn with a quarter of the pixels, and films leave out the rays round the Sun."),
+        BALANCED("Medium", "Moving views are drawn with about half the pixels."),
+        HIGH("High", "Full detail always, even if the motion stutters.");
         final String label, about;
         Level(String label, String about) { this.label = label; this.about = about; }
     }

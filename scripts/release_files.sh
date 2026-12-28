@@ -34,4 +34,18 @@ tr -d '\r' < "$HERE/CHANGELOG.md" | awk -v h="## [$V]" '
 if [ "$ALLOW" != --allow-missing ] && ! grep -q '^- ' "$DIR/release-notes.md"; then
     echo "error: CHANGELOG.md has no entry for $V" >&2; exit 1
 fi
+# While the Mac app isn't notarized, macOS stops its first launch: say how to open it. (CI sets APPLE_ID when it is.)
+if [ -z "$APPLE_ID" ]; then
+    cat >> "$DIR/release-notes.md" <<'EOF'
+
+### Opening it on a Mac the first time
+macOS says it "could not verify" that Orrerium is free of malware, because the app isn't registered with Apple. It has not found any. If you downloaded it from this page:
+
+1. Click **Done**, not Move to Trash.
+2. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. The button is there for about an hour after you try to open the app.
+3. Confirm with your password. You only do this once.
+
+On macOS 14 and earlier, Control-click the app and choose **Open** instead. If your Mac says the app **will damage your computer** or contains malware, don't open it, and please report it.
+EOF
+fi
 cat "$OUT"

@@ -182,6 +182,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}      # set: the Mac app is notarized, and the notes needn't explain the warning
     steps:
       - uses: actions/checkout@v4
 

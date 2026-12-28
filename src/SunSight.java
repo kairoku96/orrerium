@@ -230,6 +230,17 @@ final class SunSight {
          * RGB) spread over a square cell {@code cell} px wide, to {@code buf} (w × h, RGB).
          */
         void draw(float[] buf, int w, int h, double[] sx, double[] sy, double[] light, double cell) {
+            draw(w, h, sx, sy, light, cell, GlareField.Area.whole(buf, w, h));
+        }
+
+        /**
+         * How far (px) from a point source the rays have spread so wide that they run straight, to
+         * within a display code, over {@code step} pixels; infinite for thin spikes, which never do.
+         */
+        double smoothFrom(int step) { return fan() > 0 ? 3 * step * Math.sqrt(12) / fan() : Double.POSITIVE_INFINITY; }
+
+        /** That, at the pixels {@code areas} of a w × h frame. */
+        void draw(int w, int h, double[] sx, double[] sy, double[] light, double cell, GlareField.Area... areas) {
             int ns = sx.length;
             // Only sources with light, at finite places, cast rays.
             boolean[] lit = new boolean[ns];
@@ -288,6 +299,13 @@ final class SunSight {
                 if (tmin > tmax) continue;
                 double half = 0.5 * cell * (Math.abs(nx) + Math.abs(ny));
                 tmin -= half; tmax += half;
+                // The stretch of the ray (distances from the centre along it) that crosses the frame,
+                // which for a Sun out of the picture is often none: only its spreads are worked out.
+                double[] cross = crossing(w, h, cx, cy, dx, dy, Math.max(-tmin, tmax), sig[0], fanSd, reach);
+                if (cross == null) continue;
+                int from = 3 * (int) (cross[0] * ALONG), to = Math.min(at.length - 3, 3 * ((int) (cross[1] * ALONG) + 2));
+                final int low = (int) Math.min(at[from], Math.min(at[from + 1], at[from + 2]));
+                final int high = Math.min(levels, (int) Math.max(at[to], Math.max(at[to + 1], at[to + 2])) + 2);
                 int nb = (int) Math.ceil((tmax - tmin) / BIN) + 1;
                 double[] bl = new double[3 * nb];
                 for (int i = 0; i < ns; i++) {
@@ -310,7 +328,7 @@ final class SunSight {
                 final int[] off = new int[levels];
                 final double[] bin = new double[levels];               // each level's bin width, px
                 final int fnb = nb;
-                java.util.stream.IntStream.range(0, levels).parallel().forEach(l -> {
+                java.util.stream.IntStream.range(Math.min(low, levels - 2), Math.max(high, levels == 1 ? 1 : 2)).parallel().forEach(l -> {
                     double s = sigMin * Math.pow(STEP, l);
                     int by = 1;
                     while (2 * by * BIN * FINE <= s) by *= 2;
@@ -337,10 +355,12 @@ final class SunSight {
                 final double tExt = Math.max(-tmin, tmax);
                 boolean alongX = Math.abs(dx) >= Math.abs(dy);
                 double major = alongX ? Math.abs(dx) : Math.abs(dy);
-                int a0 = Math.max(0, (int) Math.floor((alongX ? cx : cy) - reach * major));
-                int a1 = Math.min((alongX ? w : h) - 1, (int) Math.ceil((alongX ? cx : cy) + reach * major));
+                for (GlareField.Area a : areas) {
+                float[] buf = a.buf();
+                int a0 = alongX ? a.firstX(cx - reach * major) : a.firstY(cy - reach * major);
+                int a1 = alongX ? a.lastX(cx + reach * major) : a.lastY(cy + reach * major);
                 java.util.stream.IntStream.rangeClosed(a0, a1).parallel().forEach(u -> {
-                    double uc = u + 0.5;
+                    double uc = alongX ? a.x(u) : a.y(u);
                     // The ray's axis crosses this column (row) at vc, sAx along the ray from the centre.
                     double vc = alongX ? fcy + (uc - fcx) * dy / dx : fcx + (uc - fcy) * dx / dy;
                     double sAx = Math.abs((uc - (alongX ? fcx : fcy)) / (alongX ? dx : dy));
@@ -348,10 +368,10 @@ final class SunSight {
                     double sg = Math.sqrt(sig[0] * sig[0] + sFar * sFar * fanSd * fanSd);
                     // Across a wedge the band widens with the distance; the column meets it slantwise.
                     double hv = (tExt + 4 * sg) / major;
-                    int v0 = Math.max(0, (int) Math.floor(vc - hv)), v1 = Math.min((alongX ? h : w) - 1, (int) Math.ceil(vc + hv));
+                    int v0 = alongX ? a.firstY(vc - hv) : a.firstX(vc - hv), v1 = alongX ? a.lastY(vc + hv) : a.lastX(vc + hv);
                     double[] g = new double[3];
                     for (int v = v0; v <= v1; v++) {
-                        double px = (alongX ? uc : v + 0.5) - fcx, py = (alongX ? v + 0.5 : uc) - fcy;
+                        double px = (alongX ? uc : a.x(v)) - fcx, py = (alongX ? a.y(v) : uc) - fcy;
                         double s = px * dx + py * dy, t = px * nx + py * ny, s2 = s * s;
                         if (s2 > fReach * fReach) continue;
                         double x = t - ftmin, sa = Math.abs(s) * ALONG;
@@ -366,11 +386,33 @@ final class SunSight {
                         }
                         if (g[0] + g[1] + g[2] < FLOOR) continue;
                         int xx = alongX ? u : v, yy = alongX ? v : u;
-                        int o = (yy * w + xx) * 3;
+                        int o = (yy * a.w() + xx) * 3;
                         buf[o] += (float) g[0]; buf[o + 1] += (float) g[1]; buf[o + 2] += (float) g[2];
                     }
                 });
+                }
             }
+        }
+
+        /**
+         * How far along a ray, {nearest, farthest} from the centre, its band meets a w × h frame, or null
+         * if it doesn't. The ray runs both ways from (cx, cy) along (dx, dy); its band is {@code ext}
+         * plus four spreads to either side.
+         */
+        private static double[] crossing(int w, int h, double cx, double cy, double dx, double dy, double ext, double sig, double fanSd, double reach) {
+            double near = Double.MAX_VALUE, far = -1;
+            for (int way = -1; way <= 1; way += 2) {
+                double step = Math.max(2, reach / 400);
+                for (double s = 0; s <= reach + step; s += step) {
+                    double half = ext + 4 * Math.sqrt(sig * sig + (s + step) * (s + step) * fanSd * fanSd) + step;
+                    double x = cx + way * s * dx, y = cy + way * s * dy;
+                    // The distance from the axis's point to the frame, against the band's half-width there.
+                    double ox = Math.max(0, Math.max(-x, x - w)), oy = Math.max(0, Math.max(-y, y - h));
+                    if (ox * ox + oy * oy > half * half) continue;
+                    near = Math.min(near, s - half); far = Math.max(far, s + half);
+                }
+            }
+            return far < 0 ? null : new double[]{Math.max(0, near), Math.min(reach + 1, far)};
         }
 
         /** Linear sample of p at fractional index x (0 outside). */
@@ -471,17 +513,23 @@ final class SunSight {
 
         /** Add the glare within {@code reach} px of (cx, cy) to {@code buf}, rows [y0, y1). */
         void draw(float[] buf, int w, int y0, int y1, double cx, double cy, double reach) {
+            draw(GlareField.Area.whole(buf, w, y1), y0, y1, cx, cy, reach);
+        }
+
+        /** That, at rows [j0, j1) of the pixels {@code a}. */
+        void draw(GlareField.Area a, int j0, int j1, double cx, double cy, double reach) {
+            float[] buf = a.buf();
             double k = SkyLight.HALO * 0.5 / (Math.PI * SkyLight.HALO_R0 * SkyLight.HALO_R0);
             double inv = 1 / (SkyLight.HALO_R0 * SkyLight.HALO_R0), open2 = 1 / (OPEN * OPEN);
-            int x0 = Math.max(0, (int) Math.floor(cx - reach)), x1 = Math.min(w - 1, (int) Math.ceil(cx + reach));
+            int x0 = a.firstX(cx - reach), x1 = a.lastX(cx + reach);
             double reach2 = reach * reach;
             int top = levels - 1;
             int[] stack = new int[2 * (3 * levels + 2)];
-            for (int py = y0; py < y1; py++) {
-                double y = py + 0.5, dyp = y - cy;
+            for (int py = j0; py < j1; py++) {
+                double y = a.y(py), dyp = y - cy;
                 if (dyp * dyp > reach2) continue;
                 for (int px = x0; px <= x1; px++) {
-                    double x = px + 0.5, dxp = x - cx;
+                    double x = a.x(px), dxp = x - cx;
                     if (dxp * dxp + dyp * dyp > reach2) continue;
                     double gr = 0, gg = 0, gb = 0;
                     int sp = 0;
@@ -507,7 +555,7 @@ final class SunSight {
                         wgt *= 1 + 0.25 * nd[o + 6] * inv * (9 * uu - 6) / (q * q);
                         gr += nd[o + 3] * wgt; gg += nd[o + 4] * wgt; gb += nd[o + 5] * wgt;
                     }
-                    int o = (py * w + px) * 3;
+                    int o = (py * a.w() + px) * 3;
                     buf[o] += (float) gr; buf[o + 1] += (float) gg; buf[o + 2] += (float) gb;
                 }
             }

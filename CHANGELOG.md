@@ -18,7 +18,13 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Scroll out past the planets and keep going: the view carries on among the stars, each at its measured distance, up to 1,000 light-years from the Sun, and scrolls back in the same way. To steer the camera yourself, choose View > Fly through space (F). The constellations come apart, nearby stars brighten and the Sun becomes an ordinary star.
 - Fly up to other stars (scroll out or fly, then press G to choose one or find it by name): each is a disc of its real size (measured, or worked out from its light) and colour, from white dwarfs as small as Earth to red supergiants.
 - Visit planets around other stars: Proxima Centauri's, the seven of TRAPPIST-1 and more than 2,800 others go round on their measured orbits. No one has seen their surfaces, so they are drawn plain.
-- Choose how finely moving views are drawn, in View > Detail while moving. Automatic draws them more coarsely only if your computer can't keep up, and a view at rest is always sharp.
+- Choose the graphics quality: Automatic, Low, Medium or High, in View > Graphics quality. Automatic draws moving views more coarsely only if your computer can't keep up, and a view at rest is always sharp.
+- One Settings window (Simulation > Settings, or Ctrl+comma) for graphics, the view, text size and updates, with a button to restore the defaults.
+- Full screen (View menu, or F11) hides everything but the picture. Press F11 again to come back.
+- Save a picture of any view (View menu, or F12): it is drawn in full detail and goes in an Orrerium folder in your Pictures.
+- Show the frame rate in the corner of the view, from the View menu, to see how smoothly your computer runs.
+- New AST101 lesson, Inside a Star: send a probe to the centre of the Sun, squeeze it to see what holds it up, follow its energy on the long way out, and cut open a red dwarf and a massive star to watch their gas churn. Everything is in 3D, so you can turn it and zoom in.
+- New AST101 lesson, Inside the Planets: compare the planets' densities, watch iron sink through a melted world, send earthquake waves through the Earth, and cut eight worlds open. Everything is in 3D, so you can turn it and zoom in.
 
 ### Improved
 - Simpler menus: the transfer planner is gone, and the orbit overlays and the Sun's wobble are hidden until you turn on View > Show advanced tools.
@@ -33,11 +39,13 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Stand on the Moon opens in about half the time: the shadows start out rough and sharpen shortly after.
 - Looking around in Sky from Earth is faster again, most of all at night, with the clock running, on slower computers.
 - Scenes with the Sun glaring past the edge of a planet or moon, such as the Earthrise film, stutter less on slower computers.
+- Cinema is much smoother in a maximised window, where every frame used to be drawn twice, and when the Sun shines into the picture.
 - An update whose download is interrupted goes on from where it stopped, and the portable Windows version downloads only the files that changed.
 
 ### Fixed
 - The camera can no longer scroll into the Sun, or end up inside a planet or moon when you scroll or turn the view.
 - Saturn's rings, and their shadow on the planet, are smooth: thin gaps are unbroken lines instead of rows of dots.
+- The horizon in Sky from Earth is a smooth line by day, not a row of steps.
 - Sky from Earth no longer pauses the first time a planet comes close enough to show its disc.
 - After the computer sleeps and wakes, the 3-D view and Stand on the Moon go on using the graphics card. Before, the 3-D view could stay slow, even after a restart, and the Moon could show only an error.
 

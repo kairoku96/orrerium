@@ -667,6 +667,13 @@ final class SkyView {
         return (4 * X * camR[2] + 4 * Y * camU[2] + (4 - r2) * camF[2]) / (4 + r2);
     }
 
+    /** The share of a screen pixel, 1 / {@code fine} wide, at a place in the view that lies below the horizon. */
+    private double groundShare(double sx, double sy, double fine) {
+        double X = (sx - cx) / scale, Y = (cy - sy) / scale;
+        double perRadian = scale * (4 + X * X + Y * Y) / 4;          // pixels
+        return Math.max(0, Math.min(1, 0.5 - unprojectUp(sx, sy) * perRadian * fine));
+    }
+
     private static double[] concat(double[] a, double[] b, double[] c) {
         return new double[]{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]};
     }
@@ -685,8 +692,8 @@ final class SkyView {
         private final int[] holds = new int[BANDS], solid = new int[BANDS];
 
         /**
-         * Rows [top, end) of the ground's layer, which is one opaque colour or nothing in each cell:
-         * the colour by the share of it between the cells' centres, as scaling the picture would give.
+         * Rows [top, end) of the ground's layer, which is one opaque colour or nothing in each cell.
+         * Between cells that differ runs the horizon: there each pixel takes the share of it below that line.
          */
         private void edge(BufferedImage src, int top, int end, int dw, double ax, double ay, double fx, double fy) {
             int bw = src.getWidth(), bh = src.getHeight();
@@ -701,25 +708,25 @@ final class SkyView {
             for (int y = top; y < end; y++) {
                 double v = Math.max(0, Math.min(bh - 1, (y + 0.5 - fy) / ch - 0.5));
                 int j = Math.min(bh - 1, (int) v), r0 = j * bw, r1 = Math.min(bh - 1, j + 1) * bw;
-                double g = v - j;
-                double left = share(in, r0, r1, 0, g);
-                int x = 0;
+                double uy = (y + 0.5 - fy) / ay;
+                int left = corners(in, r0, r1, 0), x = 0;
                 for (int i = 0; i < bw && x < dw; i++) {               // from cell i's centre to the next's
-                    double right = share(in, r0, r1, Math.min(bw - 1, i + 1), g);
+                    int right = corners(in, r0, r1, Math.min(bw - 1, i + 1));
                     double from = fx + (i + 0.5) * cw;
                     int to = i == bw - 1 ? dw : Math.min(dw, (int) Math.ceil(from + cw - 0.5));
-                    if (left == right) {
-                        java.util.Arrays.fill(out, y * dw + x, y * dw + Math.max(x, to), over[(int) (255 * left + 0.5)]);
+                    if (left == right && left != 1) {
+                        java.util.Arrays.fill(out, y * dw + x, y * dw + Math.max(x, to), over[left == 2 ? 255 : 0]);
                         x = Math.max(x, to);
                     } else for (; x < to; x++)
-                        out[y * dw + x] = over[(int) (255 * (left + (right - left) * Math.max(0, Math.min(1, (x + 0.5 - from) / cw))) + 0.5)];
+                        out[y * dw + x] = over[(int) (255 * groundShare((x + 0.5 - fx) / ax, uy, ax) + 0.5)];
                     left = right;
                 }
             }
         }
 
-        private static double share(int[] in, int r0, int r1, int i, double g) {
-            return (in[r0 + i] != 0 ? 1 - g : 0) + (in[r1 + i] != 0 ? g : 0);
+        /** How many of column i's cells in two rows are ground. */
+        private static int corners(int[] in, int r0, int r1, int i) {
+            return (in[r0 + i] != 0 ? 1 : 0) + (in[r1 + i] != 0 ? 1 : 0);
         }
 
         /** What rows [y0, y1) of {@code src} hold (a layer with alpha; others count as mixed). */

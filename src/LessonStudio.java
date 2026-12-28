@@ -301,7 +301,7 @@ public final class LessonStudio extends JPanel {
     static final int SKY = 0, ANGULAR = 1, TELESCOPE = 2, ORBITS = 3, WEIGH = 4, LIGHT = 5, BLACKBODY = 6,
             PROJECT1 = 7, MAGNITUDE = 8, PARALLAX = 9, WOBBLE = 10, TITAN = 11,
             MOON = 12, RETROGRADE = 13, SCALE = 14, JUPITER_MOONS = 15, KIRKWOOD = 16,
-            TIDES = 17, RINGS = 18, COMETS = 19, FORMATION = 20;
+            TIDES = 17, RINGS = 18, COMETS = 19, FORMATION = 20, STAR = 21, INTERIORS = 22;
 
     /** Every lesson with all of its steps; courses pick from these. */
     static List<LessonDef> buildLessons(Host host) {
@@ -326,7 +326,9 @@ public final class LessonStudio extends JPanel {
                 new TidesLesson(host).build(),
                 new RingsLesson(host).build(),
                 new CometsLesson(host).build(),
-                new FormationLesson(host).build());
+                new FormationLesson(host).build(),
+                new StarLesson(host).build(),
+                new InteriorLesson(host).build());
     }
 
     /** One lesson of a course: which catalogue lesson, the steps it keeps, and an optional new title, subtitle and blurb. */
@@ -387,11 +389,13 @@ public final class LessonStudio extends JPanel {
                                     "Spectral Lines", "Fingerprints of the elements",
                                     "Send light at a hydrogen atom, match the dark lines in a star's light, and find out "
                                   + "what the star is made of."),
+                            new Entry(STAR, GUIDED),                    // beyond the slides: what makes the light of lessons 10-12
                             new Entry(TELESCOPE, GUIDED,
                                     null, "Bigger mirrors, sharper pictures",
                                     "Widen a mirror until Neptune appears, split Pluto from its moon, and see why "
                                   + "telescopes go on mountains and into space."),
                             new Entry(FORMATION, GUIDED),               // Day 18
+                            new Entry(INTERIORS, GUIDED),               // Days 20-27
                             new Entry(JUPITER_MOONS, GUIDED),           // Days 25-27
                             new Entry(RINGS, GUIDED),                   // Days 25-27
                             new Entry(KIRKWOOD, GUIDED),                // Day 28
@@ -2645,6 +2649,9 @@ public final class LessonStudio extends JPanel {
         void plainSheet(boolean on);
         /** Whether the Sun and its glare are drawn (on again at each step): off while another star has its place. */
         void sunShown(boolean on);
+        /** A body's map: its pixels (packed RGB) and {width, height}, or null if there is none. */
+        record BodyMap(int[] px, int w, int h) { }
+        BodyMap map(String body);
         /** Whether the scale bar is drawn (on again at each step). */
         void scaleBar(boolean on);
         /** Hold the Moon's spin where it is now (as if it didn't turn), or let it go again. */
@@ -2989,6 +2996,9 @@ public final class LessonStudio extends JPanel {
 
         // ---------------------------------------------------------------- builders
 
+        /** Something that draws itself (a {@link Globe}). */
+        void add(Prim p) { prims.add(p); }
+
         void seg(double[] a, double[] b, Color c, float w) {
             if (!proj(a[0], a[1], a[2], pa) || !proj(b[0], b[1], b[2], pb)) return;
             Seg sg = new Seg(pa[0], pa[1], pb[0], pb[1], (pa[2] + pb[2]) * 0.5, c, stroke(w));
@@ -3056,12 +3066,14 @@ public final class LessonStudio extends JPanel {
         }
 
         /** A star of radius R and surface temperature {@code kelvin}, drawn as the Sun is, with its glow (see {@link StarDisc}). */
-        void star(double[] c, double R, double kelvin) { star(c, R, kelvin, true); }
+        void star(double[] c, double R, double kelvin) { star(c, R, kelvin, true, 0); }
         /** The same glow for the real Sun, which the simulation draws. */
-        void sunGlow(double[] c, double R) { star(c, R, SolarDisc.T_EFF, false); }
+        void sunGlow(double[] c, double R) { star(c, R, SolarDisc.T_EFF, false, 0); }
+        /** The glow alone of a star of {@code kelvin}, for one whose disc is drawn some other way; {@code bias} pushes it back in the sort. */
+        void starGlow(double[] c, double R, double kelvin, double bias) { star(c, R, kelvin, false, bias); }
         /** A star with a disc of {@code px} pixels, wherever the camera is. */
         void starDot(double[] c, double px, double kelvin) { if (proj(c[0], c[1], c[2], pa)) star(c, px / pa[3], kelvin); }
-        private void star(double[] c, double R, double kelvin, boolean body) {
+        private void star(double[] c, double R, double kelvin, boolean body, double bias) {
             double dx = ex - c[0], dy = ey - c[1], dz = ez - c[2], D = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (D <= 1.02 * R) return;
             dx /= D; dy /= D; dz /= D;
@@ -3073,7 +3085,7 @@ public final class LessonStudio extends JPanel {
             double[] o = new double[4], u = new double[4], v = new double[4];
             if (!proj(mx, my, mz, o) || !proj(mx + q * a[0], my + q * a[1], mz + q * a[2], u) || !proj(mx + q * b[0], my + q * b[1], mz + q * b[2], v)) return;
             prims.add(new Star(kelvin, new double[]{u[0] * u[2] - o[0] * o[2], v[0] * v[2] - o[0] * o[2], o[0] * o[2],
-                    u[1] * u[2] - o[1] * o[2], v[1] * v[2] - o[1] * o[2], o[1] * o[2], u[2] - o[2], v[2] - o[2], o[2]}, R / D, body, o[2] - R));
+                    u[1] * u[2] - o[1] * o[2], v[1] * v[2] - o[1] * o[2], o[1] * o[2], u[2] - o[2], v[2] - o[2], o[2]}, R / D, body, o[2] - R + bias));
         }
 
         /** Shading callback: outward normal and mu = cos(angle to the viewer). */

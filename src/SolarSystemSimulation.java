@@ -470,6 +470,12 @@ public class SolarSystemSimulation extends JPanel
         public void cometTails(boolean on) { cometTailsOn = on; }
         public void plainSheet(boolean on) { plainSheet = on; }
         public void sunShown(boolean on) { sunShown = on; }
+        public LessonStudio.Host.BodyMap map(String body) {
+            String key = body.toLowerCase();
+            if (!loadTexture(key)) return null;
+            int[] size = texSize.get(key);
+            return new LessonStudio.Host.BodyMap(texPixels.get(key), size[0], size[1]);
+        }
         public void scaleBar(boolean on) { scaleBarOn = on; }
         public void holdMoonSpin(boolean hold) {
             lunaSpinHeld = Double.NaN;
@@ -2354,7 +2360,7 @@ public class SolarSystemSimulation extends JPanel
     }
 
     /** The share of the screen's pixels (each way) to draw a changing view with now. */
-    double detailScale() { return FORCED_DETAIL != null || isShowing() ? detail.scale() : 1; }
+    double detailScale() { return !picturing && (FORCED_DETAIL != null || isShowing()) ? detail.scale() : 1; }
 
 
     /** Add one block of pixels' light sums to the frame's meter (any thread). */
@@ -2485,7 +2491,7 @@ public class SolarSystemSimulation extends JPanel
             Graphics2D s = cpuFrame;
             cpuFrame = null;
             g2.dispose();
-            showCanvas(s, s.getTransform());
+            showCanvas(s, s.getTransform(), false);
             return s;
         }
         if (f == null) return g2;
@@ -2494,7 +2500,10 @@ public class SolarSystemSimulation extends JPanel
         gl.submit();
         drawStarfield(f.canvas(), getWidth(), getHeight());
         gpuFrame = null;
-        if (sunGlare) { prepareSunGlare(f.at()); glareReady = true; }
+        glareBox = null;
+        if (sunGlare) { prepareSunGlare(f.at()); glareLaid = true; }
+        // Over a frame at the screen's own size it goes on with the rest; over a coarse one once that is enlarged.
+        boolean coarse = f.w() != (int) Math.ceil(getWidth() * f.at().getScaleX()), sunlit = glareBox != null && !coarse;
         f.canvas().dispose();
         f.overlay().dispose();
         int[] cv = f.canvasPx(), ov = f.overlayPx();
@@ -2507,12 +2516,13 @@ public class SolarSystemSimulation extends JPanel
         java.util.function.Consumer<GLSphereRenderer.Bodies> compose = bodies -> {
             composed[0] = true;
             parallelRows(0, f.h(), w, (y0, y1) -> {
-                int[] row = bodies != null ? new int[w] : null;
+                int[] row = bodies != null ? new int[w] : null, lit = sunlit ? new int[w] : null;
                 for (int y = y0; y < y1; y++) {
                     int o = y * w;
                     if (sky != null) System.arraycopy(sky, o, cv, o, w);
                     if (bodies != null) bodies.blendRow(y, cv, o, row);
                     blendRowOver(ov, o, cv, o, w, true);
+                    if (sunlit) layGlare(cv, w, y, lit);
                 }
             });
         };
@@ -2531,14 +2541,22 @@ public class SolarSystemSimulation extends JPanel
         if (metering && drawn) { double[] m = gl.meter(); addMeter(m[0], m[1], m[2]); }
         gpuOverlayClean = true;
         Graphics2D s = f.screen();
-        showCanvas(s, f.at());
+        showCanvas(s, f.at(), glareBox != null && coarse);
         return s;
     }
 
-    /** The finished canvas onto the screen {@code s}, whose transform is {@code at}. */
-    private void showCanvas(Graphics2D s, AffineTransform at) {
+    /** The finished canvas onto the screen {@code s}, whose transform is {@code at}; {@code sunlit}: with the Sun's glare still to be laid over it. */
+    private void showCanvas(Graphics2D s, AffineTransform at, boolean sunlit) {
         BufferedImage whole = Detail.fit(gpuCanvas, (int) Math.ceil(getWidth() * at.getScaleX()), (int) Math.ceil(getHeight() * at.getScaleY()), enlarged);
         if (whole != gpuCanvas) enlarged = whole;
+        if (sunlit) {
+            int w = whole.getWidth();
+            int[] px = ((DataBufferInt) whole.getRaster().getDataBuffer()).getData();
+            parallelRows(0, whole.getHeight(), w, (y0, y1) -> {
+                int[] row = new int[w];
+                for (int y = y0; y < y1; y++) layGlare(px, w, y, row);
+            });
+        }
         s.setTransform(new AffineTransform());
         s.drawImage(whole, (int) Math.round(at.getTranslateX()), (int) Math.round(at.getTranslateY()), null);
         s.setTransform(at);
@@ -2849,6 +2867,8 @@ public class SolarSystemSimulation extends JPanel
      * behave identically regardless of which component holds focus.
      */
     boolean handleGlobalKey(int code) {
+        if (code == KeyEvent.VK_F11 && fullScreen != null) { fullScreen.run(); return true; }
+        if (code == KeyEvent.VK_F12) { savePicture(); return true; }
         if (cinema != null) return cinema.key(code, keyShift);   // while it is open, every key is the cinema's
         if (shot != null && code != KeyEvent.VK_SHIFT && code != KeyEvent.VK_CONTROL && code != KeyEvent.VK_ALT
                 && code != KeyEvent.VK_META) cutShot();         // any key takes the view back (and still does its job)
@@ -3684,8 +3704,8 @@ public class SolarSystemSimulation extends JPanel
         return Math.pow(2, Math.round(Math.log(sunAdapt) / Math.log(2) * 8) / 8.0);
     }
 
-    private BufferedImage glareImage;
-    private float[] glareLinear;
+    private BufferedImage glareImage;                 // only where the CPU draws the frame
+    private final GlareField glare = new GlareField();
     /** The Sun's colour, a 5772 K blackbody (D65 white balance, unit luminance): faintly warm white. */
     private static final double[] SUN_RGB = new double[3];
     static { SkyLight.blackbody(5772, SUN_RGB); }
@@ -3704,17 +3724,25 @@ public class SolarSystemSimulation extends JPanel
      * added, then held under white).
      */
     private void drawSunGlare(Graphics2D g2) {
+        if (glareLaid) { glareLaid = false; return; }           // (the GPU's frame has it already)
         AffineTransform at = g2.getTransform();
-        if (!glareReady) prepareSunGlare(at);
-        glareReady = false;
+        prepareSunGlare(at);
         if (glareBox != null) drawGlareImage(g2, at, glareBox);
     }
 
-    /** Where {@link #glareImage}'s light goes (device pixels), or null for no glare; true once it is this frame's. */
+    /** Where {@link #glare}'s light goes (device pixels), or null for no glare; and true once this frame has it. */
     private Rectangle glareBox;
-    private boolean glareReady;
+    private boolean glareLaid;
 
-    /** Work out {@link #drawSunGlare}'s picture for a view drawn through {@code at}, into {@link #glareImage}. */
+    /** Lay the glare over row {@code y} of a finished picture {@code px}, {@code w} wide; {@code row}: room for a row. */
+    private void layGlare(int[] px, int w, int y, int[] row) {
+        Rectangle b = glareBox;
+        if (y < b.y || y >= b.y + b.height) return;
+        glare.row(y, b.x, b.x + b.width, row, 0);
+        blendRowOver(row, 0, px, y * w + b.x, b.width, false);
+    }
+
+    /** Work out {@link #drawSunGlare}'s light for a view drawn through {@code at}, into {@link #glare}. */
     private void prepareSunGlare(AffineTransform at) {
         glareBox = null;
         boolean device = at.getShearX() == 0 && at.getShearY() == 0 && at.getScaleX() > 0 && at.getScaleY() > 0;
@@ -3735,7 +3763,8 @@ public class SolarSystemSimulation extends JPanel
         }
         double reach0 = SkyLight.haloReach(e, point ? 0 : r);
         final double reach = point ? Math.min(reach0, 256 + 4) : reach0;
-        boolean spikes = skyCamera && apertureBlades >= 3;   // a camera's iris: the rays round the Sun
+        // A camera's iris: the rays round the Sun. On low graphics films played live do without; a render never does.
+        boolean spikes = skyCamera && apertureBlades >= 3 && !(detail.level() == Detail.Level.LOW && isShowing());
         // The rays reach across the frame.
         int x0 = spikes ? 0 : Math.max(0, (int) Math.floor(cx - reach)), x1 = spikes ? dw : Math.min(dw, (int) Math.ceil(cx + reach) + 1);
         int y0 = spikes ? 0 : Math.max(0, (int) Math.floor(cy - reach)), y1 = spikes ? dh : Math.min(dh, (int) Math.ceil(cy + reach) + 1);
@@ -3747,32 +3776,34 @@ public class SolarSystemSimulation extends JPanel
                 : java.util.List.of(dw, dh, cx, cy, point, r, e, rgb[2], vis[2], vis[3], vis[4]);
         if (key != null && key.equals(glareKey)) { glareBox = new Rectangle(x0, y0, bw, bh); return; }
         glareKey = key;
-        if (glareLinear == null || glareLinear.length != dw * dh * 3) glareLinear = new float[dw * dh * 3];
-        if (glareImage == null || glareImage.getWidth() < bw || glareImage.getHeight() < bh)
-            glareImage = new BufferedImage(Math.max(bw, glareImage == null ? 0 : glareImage.getWidth()),
-                    Math.max(bh, glareImage == null ? 0 : glareImage.getHeight()), BufferedImage.TYPE_INT_ARGB_PRE);
-        float[] gl = glareLinear;
+        // The frame is a full-frame sensor, 24 mm tall (as the cinematic lens is given).
+        SunSight.Spikes sp = spikes ? new SunSight.Spikes(apertureBlades, apertureF, 0.024 / dh, apertureCurve) : null;
+        // Every pixel where the light is steep: a star's whole spread, else out to where the halo
+        // and the rays (if any) are smooth beside the grid.
+        glare.start(dw, dh, cx, cy, Math.max(point ? 264 : r + 50 * GlareField.STEP, spikes ? r + sp.smoothFrom(GlareField.STEP) : 0));
+        GlareField.Area near = glare.near();
         double e0 = e / vmax;                                     // the whole disc's light
         double er = e0 * rgb[0] * vis[2], eg = e0 * rgb[1] * vis[3], eb = e0 * rgb[2] * vis[4];
         double fd = skyFocalPx() * Math.sqrt(sx * sy), vx = getWidth() / 2.0 * sx, vy = getHeight() / 2.0 * sy;
         SunSight.Seen seen = null;
         int n = 32;
-        if (point) SkyLight.splat(gl, dw, dh, cx, cy, er, eg, eb);
-        else if (sunOccluders.isEmpty())
-            java.util.stream.IntStream.range(y0, y1).parallel().forEach(y -> SkyLight.discHalo(gl, dw, y, y + 1, cx, cy, r, reach, er, eg, eb));
+        if (point) SkyLight.splat(near.buf(), near.w(), near.h(), cx - near.x0(), cy - near.y0(), er, eg, eb);
+        else if (sunOccluders.isEmpty()) {
+            for (GlareField.Area a : glare.areas())
+                java.util.stream.IntStream.range(0, a.h()).parallel().forEach(j -> SkyLight.discHalo(a, j, j + 1, cx, cy, r, reach, er, eg, eb));
+        }
         else {
             // The halo of each traced ray of the disc that gets past the bodies, from where it is
             // seen (SunSight.Glare): rays a grid step no wider than the halo's core apart.
             while (n < 64 && 2 * r / n > SkyLight.HALO_R0) n *= 2;
             seen = SunSight.trace(sunDir, sunAlphaEye, sunOccluders, n);
-            SunSight.Glare glare = new SunSight.Glare(seen, vx, vy, fd, e0 * rgb[0], e0 * rgb[1], e0 * rgb[2]);
-            java.util.stream.IntStream.range(y0, y1).parallel().forEach(y -> glare.draw(gl, dw, y, y + 1, cx, cy, reach));
+            SunSight.Glare halo = new SunSight.Glare(seen, vx, vy, fd, e0 * rgb[0], e0 * rgb[1], e0 * rgb[2]);
+            for (GlareField.Area a : glare.areas())
+                java.util.stream.IntStream.range(0, a.h()).parallel().forEach(j -> halo.draw(a, j, j + 1, cx, cy, reach));
         }
         if (spikes) {
-            // The frame is a full-frame sensor, 24 mm tall (as the cinematic lens is given).
-            SunSight.Spikes sp = new SunSight.Spikes(apertureBlades, apertureF, 0.024 / dh, apertureCurve);
             sp.knee = SunSight.Spikes.KNEE;
-            if (point) sp.draw(gl, dw, dh, new double[]{cx}, new double[]{cy}, new double[]{er, eg, eb}, 0);
+            if (point) sp.draw(dw, dh, new double[]{cx}, new double[]{cy}, new double[]{er, eg, eb}, 0, glare.areas());
             else {
                 if (seen == null) seen = SunSight.trace(sunDir, sunAlphaEye, java.util.List.of(), n);
                 int cells = seen.n() * seen.n(), m = 0;
@@ -3788,31 +3819,26 @@ public class SolarSystemSimulation extends JPanel
                     for (int c = 0; c < 3; c++) li[3 * m + c] = seen.light()[3 * i + c] * k[c];
                     m++;
                 }
-                if (m > 0) sp.draw(gl, dw, dh, java.util.Arrays.copyOf(px, m), java.util.Arrays.copyOf(py, m),
-                        java.util.Arrays.copyOf(li, 3 * m), 2 * r / seen.n());
+                if (m > 0) sp.draw(dw, dh, java.util.Arrays.copyOf(px, m), java.util.Arrays.copyOf(py, m),
+                        java.util.Arrays.copyOf(li, 3 * m), 2 * r / seen.n(), glare.areas());
             }
         }
-        int[] dst = ((DataBufferInt) glareImage.getRaster().getDataBuffer()).getData();
-        int stride = glareImage.getWidth();
-        java.util.stream.IntStream.range(y0, y1).parallel().forEach(y -> {
-            for (int x = x0, o = (y * dw + x0) * 3, d = (y - y0) * stride; x < x1; x++, o += 3, d++) {
-                float lr = gl[o], lg = gl[o + 1], lb = gl[o + 2];
-                if (lr == 0 && lg == 0 && lb == 0) { dst[d] = 0; continue; }
-                gl[o] = gl[o + 1] = gl[o + 2] = 0;
-                int bits = SkyLight.noise(x, y);                  // rounded with noise, as the sky is, so the halo has no rings
-                int cr = SkyLight.code(lr, bits), cg = SkyLight.code(lg, bits), cb = SkyLight.code(lb, bits);
-                int a = Math.max(cr, Math.max(cg, cb));
-                dst[d] = a << 24 | cr << 16 | cg << 8 | cb;
-            }
-        });
         glareBox = new Rectangle(x0, y0, bw, bh);
     }
 
-    /** What {@link #glareImage} was drawn for, or null when it must be redrawn every frame. */
+    /** What {@link #glare} was worked out for, or null when it must be redrawn every frame. */
     private java.util.List<Object> glareKey;
 
-    /** Lay the glare in {@link #glareImage}'s corner over the view at {@code box} (device pixels). */
+    /** Lay the glare over the view at {@code box} (device pixels), as a picture of its own. */
     private void drawGlareImage(Graphics2D g2, AffineTransform at, Rectangle box) {
+        if (glareImage == null || glareImage.getWidth() < box.width || glareImage.getHeight() < box.height)
+            glareImage = new BufferedImage(Math.max(box.width, glareImage == null ? 0 : glareImage.getWidth()),
+                    Math.max(box.height, glareImage == null ? 0 : glareImage.getHeight()), BufferedImage.TYPE_INT_ARGB_PRE);
+        int[] dst = ((DataBufferInt) glareImage.getRaster().getDataBuffer()).getData();
+        int stride = glareImage.getWidth();
+        parallelRows(0, box.height, box.width, (j0, j1) -> {
+            for (int j = j0; j < j1; j++) glare.row(box.y + j, box.x, box.x + box.width, dst, j * stride);
+        });
         double sx = at.getScaleX(), sy = at.getScaleY();
         boolean device = at.getShearX() == 0 && at.getShearY() == 0 && sx > 0 && sy > 0;
         Composite comp = g2.getComposite();
@@ -3992,11 +4018,116 @@ public class SolarSystemSimulation extends JPanel
 
     private static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
+    /**
+     * Swing paints through a buffer no larger than the screen, and a view wider or taller than that
+     * in strips, each a whole paint of the scene. A maximised window reaches a pixel or so past the
+     * screen's edge, so every frame was drawn twice: the buffer gets room for that.
+     */
+    @Override
+    public void addNotify() {
+        super.addNotify();
+        RepaintManager m = RepaintManager.currentManager(this);
+        Dimension most = m.getDoubleBufferMaximumSize();
+        if (most.width < BUFFER_MOST || most.height < BUFFER_MOST)
+            m.setDoubleBufferMaximumSize(new Dimension(Math.max(most.width, BUFFER_MOST), Math.max(most.height, BUFFER_MOST)));
+    }
+    private static final int BUFFER_MOST = 8192;          // (it is made only as large as what is painted)
+
     @Override
     protected void paintComponent(Graphics g) {
         long t0 = System.nanoTime();
-        try { paintView(g); } finally { paintNanos += System.nanoTime() - t0; }
+        noticeDrawn = false;
+        try {
+            paintView(g);
+            if (!noticeDrawn && cinema == null) drawNotice((Graphics2D) g);      // (the views that don't draw it themselves)
+            if (showFrameRate && !picturing) paintFrameRate((Graphics2D) g, t0);
+        } finally { paintNanos += System.nanoTime() - t0; }
     }
+
+    /** Show how many frames a second the view is drawn at. */
+    boolean showFrameRate;
+    private final long[] framesAt = new long[240];         // when the last frames were painted (a ring)
+    private int framesSeen;
+    private long framesShownAt;
+    private String framesText = "";
+
+    private void paintFrameRate(Graphics2D g, long now) {
+        framesAt[framesSeen++ % framesAt.length] = now;
+        if (now - framesShownAt > 500_000_000L) {          // twice a second, so it can be read
+            int n = 0;
+            for (int i = 1; i <= Math.min(framesSeen, framesAt.length) && now - framesAt[(framesSeen - i) % framesAt.length] <= 1_000_000_000L; i++) n++;
+            framesText = n + " frames a second";
+            framesShownAt = now;
+        }
+        Font f0 = g.getFont();
+        g.setFont(LessonStudio.uiFont(Font.BOLD, 12f));
+        int w = g.getFontMetrics().stringWidth(framesText) + 20, x = getWidth() - w - 14, y = getHeight() - 38;
+        g.setColor(new Color(12, 18, 32, 200));
+        g.fillRoundRect(x, y, w, 24, 12, 12);
+        g.setColor(new Color(190, 230, 200));
+        g.drawString(framesText, x + 10, y + 16);
+        g.setFont(f0);
+    }
+
+    /** Taking a picture of the view: it is drawn in full, without the notices and the frame rate. */
+    private boolean picturing;
+
+    /** Save the view as it is on screen, in full detail, as a PNG in the user's Pictures folder. */
+    void savePicture() {
+        if (getWidth() < 1 || getHeight() < 1) return;
+        AffineTransform at = getGraphicsConfiguration() == null ? new AffineTransform() : getGraphicsConfiguration().getDefaultTransform();
+        BufferedImage img = new BufferedImage((int) Math.ceil(getWidth() * at.getScaleX()), (int) Math.ceil(getHeight() * at.getScaleY()), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        double[] meter = meterSums.clone();                // (an extra paint: the exposure mustn't count its light)
+        picturing = true;
+        if (cinema != null) cinema.bare = true;
+        try {
+            g.scale(at.getScaleX(), at.getScaleY());
+            g.setFont(getFont());
+            g.setClip(0, 0, getWidth(), getHeight());
+            paintView(g);
+        } finally {
+            picturing = false;
+            if (cinema != null) cinema.bare = false;
+            g.dispose();
+            synchronized (meterSums) { System.arraycopy(meter, 0, meterSums, 0, meter.length); }
+        }
+        Path dir = pictures();
+        String name = "Orrerium " + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss"));
+        Thread t = new Thread(() -> {
+            String said;
+            try {
+                Files.createDirectories(dir);
+                Path file = dir.resolve(name + ".png");
+                for (int i = 2; Files.exists(file); i++) file = dir.resolve(name + " (" + i + ").png");
+                ImageIO.write(img, "png", file.toFile());
+                said = "Picture saved in " + dir.getParent().getFileName() + File.separator + dir.getFileName();
+            } catch (Exception e) {
+                said = "The picture could not be saved: " + e.getMessage();
+            }
+            String text = said;
+            SwingUtilities.invokeLater(() -> tell(text));
+        }, "save-picture");
+        t.start();                                         // (not a daemon: closing the app waits for the file)
+    }
+
+    /** Where pictures go: the user's Pictures folder (in OneDrive where Windows keeps it there), else home. */
+    static Path pictures() {
+        Path home = Path.of(System.getProperty("user.home", "."));
+        for (Path p : new Path[]{home.resolve("Pictures"), home.resolve("OneDrive").resolve("Pictures")})
+            if (Files.isDirectory(p)) return p.resolve("Orrerium");
+        return home.resolve("Orrerium pictures");
+    }
+
+    /** A line over the view for a few seconds, whichever view is open. */
+    private void tell(String text) {
+        if (cinema != null) cinema.flash(text); else flashNotice(text);
+    }
+
+    /** Set by the window: goes in or out of full screen. */
+    Runnable fullScreen;
+    /** Whether it is full screen now. */
+    java.util.function.BooleanSupplier isFullScreen = () -> false;
 
     private void paintView(Graphics g) {
         // The 3-D view's sky covers every pixel, so it needs no background under it.
@@ -4011,7 +4142,7 @@ public class SolarSystemSimulation extends JPanel
         paintCameraDistance = 0;
         pendingLabels.clear();   // collected during this paint, placed non-overlapping at the end
         gpuFrame = null;         // (a frame cut short by an exception is dropped)
-        glareReady = false;
+        glareLaid = false;
         if (meterCleared != meterFrame) {             // the first strip of a new frame (see meterFrame)
             meterCleared = meterFrame;
             synchronized (meterSums) { meterSums[0] = meterSums[1] = meterSums[2] = 0; }
@@ -8982,11 +9113,14 @@ public class SolarSystemSimulation extends JPanel
         }
     }
 
+    /** Whether the menu, the search bar and the sidebar are showing. */
+    boolean uiShown() { return menuBarVisible; }
+
     /**
      * Toggles the visibility of the menu bar, search bar, and sidebar.
      * Called when user presses the 'H' key.
      */
-    private void toggleMenuBarVisibility() {
+    void toggleMenuBarVisibility() {
         if (parentFrame == null) return;
 
         menuBarVisible = !menuBarVisible;
@@ -10680,6 +10814,7 @@ public class SolarSystemSimulation extends JPanel
     /** Seconds between recorded keys (edit the script to retime them). */
     static final double RECORD_GAP_S = 5;
     private String notice;
+    private boolean noticeDrawn;                           // in this paint
     private long noticeUntil;
 
     void flashNotice(String text) {
@@ -10796,6 +10931,8 @@ public class SolarSystemSimulation extends JPanel
 
     /** The notice and a render's progress, over the interactive view. */
     private void drawNotice(Graphics2D g2) {
+        noticeDrawn = true;
+        if (picturing) return;
         String job = CinemaMode.jobStatus();
         boolean show = notice != null && System.nanoTime() < noticeUntil;
         if (!show && job == null) return;

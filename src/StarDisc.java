@@ -40,6 +40,22 @@ final class StarDisc {
         return out;
     }
 
+    /**
+     * The colour codes (0–255) of the disc of a star of {@code t} kelvin at 256 values of μ from 0 to 1, for a star cut open:
+     * exposed brighter than {@link #light}, with half its darkening toward the edge, so that it glows beside its bright inside.
+     */
+    static double[][] codes(double t) {
+        double[] lt = light(t);
+        double[][] out = new double[256][3];
+        double top = Math.max(lt[3 * SolarDisc.N], Math.max(lt[3 * SolarDisc.N + 1], lt[3 * SolarDisc.N + 2])), more = 0.99 / top;
+        for (int i = 0; i < 256; i++) {
+            double mu = i / 255.0 * SolarDisc.N;
+            int k = Math.min(SolarDisc.N - 1, (int) mu);
+            for (int ch = 0; ch < 3; ch++) out[i][ch] = SkyLight.code((float) (more / 2 * (lt[3 * SolarDisc.N + ch] + lt[3 * k + ch] + (lt[3 * k + 3 + ch] - lt[3 * k + ch]) * (mu - k))), 512);
+        }
+        return out;
+    }
+
     /** The glow's strength {@code x} star radii outside the limb (negative: inside), 1 at the limb. */
     static double glow(double x) {
         if (x >= REACH) return 0;
@@ -73,7 +89,7 @@ final class StarDisc {
         int w = (int) Math.ceil((Math.min(x1, clip.getMaxX() + 1) - px0) * s) + 1, h = (int) Math.ceil((Math.min(y1, clip.getMaxY() + 1) - py0) * s) + 1;
         if (w <= 1 || h <= 1) return;
         String key = Math.round(t / 5) + " " + (float) s + " " + px0 + " " + py0 + " " + w + " " + h + " " + body;
-        for (double v : m) key += " " + (float) (v / m[8]);
+        for (int i = 0; i < 9; i++) key += " " + Math.round(m[i] / m[8] * (i < 6 ? 512 : 1 << 20));       // (a turn about the star changes only the last digits)
         Object[] hit;
         synchronized (CACHE) { hit = CACHE.get(key); }
         BufferedImage im = hit != null ? (BufferedImage) hit[0] : render(t, m, sin, body, px0, py0, w, h, s);

@@ -58,6 +58,7 @@ final class AppWindow {
 
     private static void saveSettings(AppSettings s, JFrame frame, SolarSystemSimulation panel,
                                      java.util.List<Toggle> toggles) {
+        if (panel.isFullScreen.getAsBoolean()) panel.fullScreen.run();     // so the window's own place is saved
         // A lesson changes what is shown; leaving it first restores the user's own choices.
         if (panel.lessonActive()) panel.lessonStudio.exitLesson();
         for (Toggle t : toggles) {
@@ -79,13 +80,41 @@ final class AppWindow {
 
     private static final String GPU_KEY = "view.gpuRender";
 
+    /** The Settings window: the choices most people look for, out of the menus' many. */
+    private static SettingsDialog settingsWindow(JFrame frame, SolarSystemSimulation panel, java.util.List<Toggle> toggles, Runnable defaults) {
+        SettingsDialog d = new SettingsDialog(frame, defaults);
+        d.section("Graphics");
+        d.add(new SettingsDialog.Choice<>("Quality", java.util.List.of(Detail.Level.values()), l -> l.label, l -> l.about,
+                panel.detail::level, l -> { panel.detail.set(l); panel.repaint(); }));
+        pick(d, panel, toggles, GPU_KEY, "Use the graphics card", "Much faster. Turn it off only if the picture looks wrong.");
+        pick(d, panel, toggles, "view.displayRate", "Match the display's refresh rate", "Smoother on a fast display. Off, the view keeps to 60 frames a second, which saves battery.");
+        pick(d, panel, toggles, "view.frameRate", "Show the frame rate", null);
+        d.section("The view");
+        d.add(new SettingsDialog.Choice<>("Size of the text panels", java.util.List.of(SolarSystemSimulation.UISize.values()),
+                s -> s.name().charAt(0) + s.name().substring(1).toLowerCase(), _ -> "The panels drawn over the 3-D view.",
+                () -> panel.uiSize, s -> { panel.uiSize = s; panel.repaint(); }));
+        pick(d, panel, toggles, "view.labels", "Names of planets and moons", null);
+        pick(d, panel, toggles, "view.orbits", "Orbits", null);
+        pick(d, panel, toggles, "view.constellations", "Constellation lines", null);
+        pick(d, panel, toggles, "view.advancedTools", "Advanced tools", "Adds the orbit overlays to Education, and the Sun's wobble to View.");
+        d.section("The app");
+        pick(d, panel, toggles, "updates.automatic", "Update automatically", "New versions are downloaded in the background and installed when you restart or quit.");
+        return d;
+    }
+
+    /** The menus' setting {@code key}, in the Settings window. */
+    private static void pick(SettingsDialog d, SolarSystemSimulation panel, java.util.List<Toggle> toggles, String key, String text, String about) {
+        for (Toggle t : toggles)
+            if (key.equals(t.key())) d.add(new SettingsDialog.Switch(text, about, t.get(), v -> { t.set().accept(v); panel.repaint(); }));
+    }
+
     /** The window's last un-maximized bounds, so a maximized window still remembers its normal size. */
     private static final String NORMAL_BOUNDS = "sss.normalBounds";
 
     private static void restoreBounds(JFrame frame, AppSettings s) {
         frame.addComponentListener(new ComponentAdapter() {
             private void track() {
-                if ((frame.getExtendedState() & Frame.MAXIMIZED_BOTH) == 0)
+                if ((frame.getExtendedState() & Frame.MAXIMIZED_BOTH) == 0 && !frame.isUndecorated())
                     frame.getRootPane().putClientProperty(NORMAL_BOUNDS, frame.getBounds());
             }
             @Override public void componentResized(ComponentEvent e) { track(); }
@@ -442,6 +471,13 @@ final class AppWindow {
         eventsItem.addActionListener(_ -> { panel.showDockPanel(panel.eventsPanel); panel.eventsPanel.search(); });
         simMenu.add(eventsItem);
         simMenu.addSeparator();
+        JMenuItem settingsItem = new JMenuItem("Settings…");
+        settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, InputEvent.CTRL_DOWN_MASK));
+        SettingsDialog[] settingsWindow = {null};
+        Runnable[] openSettings = {null};
+        settingsItem.addActionListener(_ -> openSettings[0].run());
+        simMenu.add(settingsItem);
+        simMenu.addSeparator();
         simMenu.add(exitItem);
 
         // Objects menu — toggle the built-in catalog of real minor bodies
@@ -540,22 +576,26 @@ final class AppWindow {
                 () -> panel.showIceLines, v -> panel.showIceLines = v));
         viewMenu.add(beltsMenu);
 
-        // Detail submenu
+        // Graphics quality submenu
         viewMenu.addSeparator();
-        JMenu detailMenu = new JMenu("Detail while moving");
+        JMenu detailMenu = new JMenu("Graphics quality");
         ButtonGroup detailGroup = new ButtonGroup();
+        java.util.List<Runnable> radios = new ArrayList<>();       // set to what is chosen as a menu opens
         try {
             panel.detail.set(Detail.Level.valueOf(settings.get("view.detail", panel.detail.level().name())));
         } catch (IllegalArgumentException ignored) { }
         for (Detail.Level level : Detail.Level.values()) {
             SolarSystemSimulation.StayOpenRadioButtonMenuItem item =
                     new SolarSystemSimulation.StayOpenRadioButtonMenuItem(level.label, panel.detail.level() == level);
-            item.setToolTipText(level.about + (level == Detail.Level.HIGH ? "" : ". A view at rest is always drawn in full."));
+            item.setToolTipText(level.about + (level == Detail.Level.HIGH ? "" : " A view at rest is always drawn in full."));
+            radios.add(() -> item.setSelected(panel.detail.level() == level));
             item.addActionListener(_ -> { panel.detail.set(level); panel.repaint(); });
             detailGroup.add(item);
             detailMenu.add(item);
         }
         viewMenu.add(detailMenu);
+        viewMenu.add(toggle(toggles, panel, "view.frameRate", "Show frame rate", 0,
+                () -> panel.showFrameRate, v -> panel.showFrameRate = v));
 
         // UI Size submenu
         JMenu uiSizeMenu = new JMenu("UI Size");
@@ -571,11 +611,27 @@ final class AppWindow {
                 panel.uiSize = size;
                 panel.repaint();
             });
+            radios.add(() -> sizeItem.setSelected(panel.uiSize == size));
             uiSizeGroup.add(sizeItem);
             uiSizeMenu.add(sizeItem);
         }
 
         viewMenu.add(uiSizeMenu);
+        FullScreen full = new FullScreen(frame);
+        panel.isFullScreen = full::on;
+        panel.fullScreen = () -> {
+            boolean to = !full.on();
+            full.set(to);
+            if (to == panel.uiShown()) panel.toggleMenuBarVisibility();     // the view alone, and all of it back
+        };
+        viewMenu.addSeparator();
+        JMenuItem fullItem = new SolarSystemSimulation.KeyHintMenuItem("Full screen", KeyEvent.VK_F11);
+        fullItem.addActionListener(_ -> panel.fullScreen.run());
+        viewMenu.add(fullItem);
+        JMenuItem pictureItem = new SolarSystemSimulation.KeyHintMenuItem("Save a picture of the view", KeyEvent.VK_F12);
+        pictureItem.addActionListener(_ -> panel.savePicture());
+        pictureItem.setToolTipText("Saved in full detail, in an Orrerium folder in your Pictures");
+        viewMenu.add(pictureItem);
 
         JMenu helpMenu = new JMenu("Help");
         JMenuItem controlsItem = new JMenuItem("Controls...");
@@ -609,6 +665,8 @@ final class AppWindow {
                         - U: Toggle Sun info panel
                         - T: True / apparent positions (light-time from Earth)
                         - H: Hide/show all UI (menu, search, sidebar)
+                        - F11: Full screen on / off
+                        - F12: Save a picture of the view
                         - K: Sky from Earth (planetarium) on / off
                         - J: Stand on the Moon on / off
                         - F: Fly through space on / off
@@ -661,6 +719,7 @@ final class AppWindow {
                         Menu shortcuts:
                         - Ctrl+G: Go to date   - Ctrl+T: Jump to today
                         - Ctrl+E: Next events   - Ctrl+L: Lessons
+                        - Ctrl+, : Settings
                         - Ctrl+Q: Exit   - F1: this list
 
                         Shortcuts work from anywhere in the window,
@@ -794,6 +853,7 @@ final class AppWindow {
             menu.addMenuListener(new javax.swing.event.MenuListener() {
                 @Override public void menuSelected(javax.swing.event.MenuEvent e) {
                     toggles.forEach(Toggle::refresh);
+                    radios.forEach(Runnable::run);
                     advanced.forEach(a -> a.refresh(panel.advancedTools));
                 }
                 @Override public void menuDeselected(javax.swing.event.MenuEvent e) { }
@@ -1178,7 +1238,18 @@ final class AppWindow {
         content.add(eastDock, BorderLayout.EAST);
 
         frame.setContentPane(content);
+        java.util.Map<Toggle, Boolean> defaults = new java.util.HashMap<>();
+        for (Toggle t : toggles) if (t.key() != null) defaults.put(t, t.key().equals(GPU_KEY) || t.get().getAsBoolean());
         applySettings(settings, panel, toggles);
+        openSettings[0] = () -> {
+            if (settingsWindow[0] == null) settingsWindow[0] = settingsWindow(frame, panel, toggles, () -> {
+                defaults.forEach((t, v) -> { if (t.get().getAsBoolean() != v) t.set().accept(v); });
+                panel.detail.set(Detail.Level.AUTO);
+                panel.uiSize = SolarSystemSimulation.UISize.NORMAL;
+                panel.repaint();
+            });
+            settingsWindow[0].open();
+        };
 
         frame.pack();
         restoreBounds(frame, settings);

@@ -307,7 +307,8 @@ final class EarthSkyGpu {
             uniform float uGlow;
             void main(){
               vec2 p = gl_FragCoord.xy/uSize;
-              vec3 c = texture2D(uCellLight, gl_FragCoord.xy/uCells.zw/uCells.xy).rgb + uGlow*texture2D(uStars, p).rgb;
+              vec3 c = texture2D(uCellLight, gl_FragCoord.xy/uCells.zw/uCells.xy).rgb;
+              if (uGlow > 0.0) c += texture2D(uStars, p).rgb;    // (by day nothing is drawn there: it holds any numbers, NaN too)
               c = clamp(c, 0.0, 1.0);
               c = mix(12.92*c, 1.055*pow(max(c, 1e-9), vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
               gl_FragColor = vec4(min(floor(255.0*c + texture2D(uNoise, p).rgb*(1023.0/1024.0)), 255.0)/255.0, 1.0);

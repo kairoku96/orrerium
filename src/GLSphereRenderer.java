@@ -346,6 +346,7 @@ final class GLSphereRenderer implements GLEventListener {
 
     private SkyGpu sky;
     private boolean skyFailed, skyWorked;    // failed: this GPU can't draw it, and the CPU does
+    private int skyFailures;
     private java.util.function.Consumer<GL2> skyWork;
 
     /**
@@ -386,16 +387,23 @@ final class GLSphereRenderer implements GLEventListener {
     private boolean skyWork(java.util.function.Consumer<GL2> work) {
         if (skyFailed || !isAvailable()) return false;
         skyWork = work;
+        boolean ok = false;
         try {
             drawable.display();
+            ok = !skyFailed;
         } catch (Throwable t) {                  // (a lost context: the bodies, drawn next, find out for themselves)
-            skyFailed = true;
-            System.err.println("The sky is drawn on the CPU: " + t);
+            // While the window opens, Windows now and then refuses to give the GPU back once: that is
+            // no reason to do without it, so it gets a few more frames to work.
+            if (skyWorked || ++skyFailures >= SKY_TRIES) {
+                skyFailed = true;
+                System.err.println("The sky is drawn on the CPU: " + t);
+            }
         } finally {
             skyWork = null;
         }
-        return !skyFailed;
+        return ok;
     }
+    private static final int SKY_TRIES = 5;
 
     // --- GLEventListener --------------------------------------------------------------------
 
