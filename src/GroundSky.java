@@ -479,6 +479,16 @@ final class GroundSky {
 
     private Row[] rows;
 
+    /** Build ahead the tables every sky needs, and those of a day, a dusk and an eclipse, whose first pictures then come at once. */
+    void warmUp() {
+        double[] moon = {0, 0.8, 0.6};
+        for (double alt : new double[]{40, -5, -30}) {
+            double a = Math.toRadians(alt);
+            sky(new double[]{0, Math.cos(a), Math.sin(a)}, 1, moon, 2.5e-6, null, true);
+        }
+        sky(moon, 1, moon, 1e-9, new Eclipse(moon, 60, 0.2727, moon, 0.00465), true);
+    }
+
     private synchronized Row[] rows() {
         if (rows == null) {
             Row[] q = new Row[ALT_N];

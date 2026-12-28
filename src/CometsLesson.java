@@ -167,6 +167,8 @@ final class CometsLesson extends LessonKit {
     /** The part of the orbit near the Sun (eccentric anomaly within ±0.9), in N samples. */
     static double near(int i, int N) { return 0.9 * (2.0 * i / (N - 1) - 1); }
 
+    private final double[] crossed = {Double.NaN, Double.NaN};       // crossT for each shower, once found
+
     void pickShower(int k) {
         shower = k;
         host.showOnly(PARENT[k], "Earth"); host.setOrbits(true, false); host.setTime(0);
@@ -176,11 +178,13 @@ final class CometsLesson extends LessonKit {
         for (int i = 0; i < dust.length; i++)
             dust[i] = new double[]{0.62 * (2 * rnd.nextDouble() - 1), 0.022 * rnd.nextGaussian(), 0.022 * rnd.nextGaussian(), 0.022 * rnd.nextGaussian(), 0.7 + 0.8 * rnd.nextDouble()};
         jumpTo(from + 60 * DAY);
+        if (!Double.isNaN(crossed[k])) { crossT = crossed[k]; return; }
         crossT = from;
         double best = 1e99;
         for (int d = 0; d <= 365; d++) { double q = toTrail(from + d * DAY); if (q < best) { best = q; crossT = from + d * DAY; } }
         for (double st = DAY / 2; st > 1800; st /= 2)
             for (double t : new double[]{crossT - st, crossT + st}) { double q = toTrail(t); if (q < best) { best = q; crossT = t; } }
+        crossed[k] = crossT;
     }
     boolean raining() { return Math.abs(host.simTime() - crossT) < 4 * DAY; }
 

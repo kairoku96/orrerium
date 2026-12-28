@@ -50,8 +50,8 @@ final class NBodyEphemeris {
 
     /** Integration step (days). Mercury's 88-day orbit is resolved in ~176 steps. */
     static final double STEP_DAYS = 0.5;
-    /** Keep a state checkpoint every this many steps (~64 days). */
-    private static final int CHECKPOINT_EVERY = 128;
+    /** Keep a state checkpoint every this many steps (16 days). */
+    private static final int CHECKPOINT_EVERY = 32;
     private static final int MAX_CHECKPOINTS = 60_000;
 
     private static final double AU_KM = 149_597_870.7;
@@ -191,6 +191,7 @@ final class NBodyEphemeris {
      * (length ≥ 6·{@link #N_BODIES}).
      */
     synchronized void heliocentric(double tdbSec, double[] out) {
+        if (tdbSec == lastAt) { System.arraycopy(last, 0, out, 0, last.length); return; }     // (often asked once for each body)
         double tDays = tdbSec / 86400.0;
         double kf = Math.floor(tDays / STEP_DAYS);
         long k = (long) kf;
@@ -206,7 +207,12 @@ final class NBodyEphemeris {
             drift(mu, b, 0, tau - STEP_DAYS);
             for (int c = 0; c < 6; c++) out[6 * i + c] = (1 - w) * a[c] + w * b[c];
         }
+        System.arraycopy(out, 0, last, 0, last.length);
+        lastAt = tdbSec;
     }
+    /** The last answer of {@link #heliocentric}, and its time. */
+    private final double[] last = new double[6 * N_BODIES];
+    private double lastAt = Double.NaN;
 
     /** Heliocentric ecliptic-J2000 position (AU) of one body at {@code tdbSec}. */
     double[] heliocentricAU(int body, double tdbSec) {

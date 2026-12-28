@@ -646,7 +646,7 @@ public class SolarSystemSimulation extends JPanel
         public void skyAir(double density) { skyView().airDensity = density; }
         public void skyNorthUp(boolean on) { skyView().northUp = on; }
         public double[] skyBody(String name) { return skyView().bodyInfo(name, simTimeSec); }
-        public double[] skyBodyAt(String name, double t) { return skyView().bodyInfo(name, t); }
+        public double[] skyBodyAt(String name, double t) { return skyView().quick(name, t); }   // (lessons ask for hundreds of nights)
         public double[] skyEnu(String name) { return skyView().enuOf(name, simTimeSec); }
         public double[] skyEnuRaDec(double raH, double decDeg) { return skyView().enuOfRaDec(raH, decDeg, simTimeSec); }
         public boolean skyProject(double[] enu, double[] out) { return skyView().projectEnu(enu, out); }
@@ -697,7 +697,12 @@ public class SolarSystemSimulation extends JPanel
     private boolean onSheet() { return plainSheet && lessonActive() && shot == null; }
 
     /** The background of a lesson's diagram: a slate sheet, lit in the middle, with faint squares. */
-    private static void paintSheet(Graphics2D g, int w, int h) {
+    private void paintSheet(Graphics2D g, int w, int h) {
+        sheet.draw(g, 0, 0, w, h, new double[]{w, h}, q -> drawSheet(q, w, h));
+    }
+    private final Kept sheet = new Kept(true);
+
+    private static void drawSheet(Graphics2D g, int w, int h) {
         Paint old = g.getPaint();
         g.setPaint(new RadialGradientPaint(w / 2f, h / 2f, Math.max(1f, (float) Math.hypot(w, h) / 2), new float[]{0, 1},
                 new Color[]{new Color(45, 56, 82), new Color(25, 32, 50)}));
@@ -7148,6 +7153,7 @@ public class SolarSystemSimulation extends JPanel
             if (!texPixels.containsKey(k)) files.add(k + ".jpg");
         for (String k : new String[]{"earth", "moon", "mars", "jupiter", "saturn", "sun", "venus", "mercury", "uranus", "neptune"})
             if (!texPixels.containsKey(k)) files.add(k + "_diffuse.jpg");
+        files.add("earth_water.png");                // (for the Earth painted in a lesson's inset)
         // Two threads: a full 8K image is some 100 MB while it is being reduced.
         ExecutorService readers = Executors.newFixedThreadPool(2, r -> {
             Thread t = new Thread(r, "map-reader");
@@ -7161,6 +7167,42 @@ public class SolarSystemSimulation extends JPanel
             readers.execute(t);
         }
         readers.shutdown();                          // the threads end with the last map
+        double from = simTimeSec;
+        Thread t = new Thread(() -> {
+            try { readers.awaitTermination(1, java.util.concurrent.TimeUnit.MINUTES); } catch (InterruptedException e) { return; }
+            warmUpLessons(from);
+        }, "lesson-warmup");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        t.start();
+    }
+
+    /**
+     * Work out ahead what the first lesson opened would otherwise wait for on the event thread:
+     * the fonts' measures, the sky's light seen from the ground, the earthquake's waves, and the
+     * planets' orbits and the Moon's up to the dates the lessons go to ({@code from}: the clock now,
+     * where some start). It also gives Java the time to compile the code the first picture runs.
+     */
+    private static void warmUpLessons(double from) {
+        try {
+            java.awt.font.FontRenderContext on = new java.awt.font.FontRenderContext(null, true, false);
+            for (int style : new int[]{Font.PLAIN, Font.BOLD, Font.ITALIC}) {
+                LessonStudio.uiFont(style, 14.5f).getStringBounds("Aa 0° → λ", on);
+                new Font(LessonStudio.MATH_FONT, style, 15).getStringBounds("Aa 0° → λ", on);
+            }
+            Class.forName("SkyView");                // (its tables are filled as the class loads)
+            GroundSky.earth(1).warmUp();
+            Class.forName("Quake");
+            int[] small = new int[400 * 250], large = new int[1600 * 1000];
+            for (int i = 0; i < 12; i++) Detail.enlarge(small, 400, 250, large, 1600, 1000);
+            // Two months at a time, as the picture waits for its planets while a stretch is worked out.
+            double[] out = new double[6 * NBodyEphemeris.N_BODIES];
+            for (int way = 1; way >= -1; way -= 2)
+                for (double d = 0; d < (way > 0 ? 30 : 13) * 365.25; d += 60) NBodyEphemeris.shared().heliocentric(way * d * DAY, out);
+            double year = 365.25 * DAY;
+            for (double[] span : new double[][]{{from - 0.1 * year, from + 3.2 * year}, {26.7 * year, 28 * year}})
+                for (double t = span[0]; t < span[1]; t += 4 * DAY) MoonEphemeris.geocentricEclipticAU(t);
+        } catch (Throwable e) { System.err.println("Lessons not made ready ahead: " + e); }     // (then each is as it is needed)
     }
 
     /** Read {@code assets/textures/<fileName>}, at most 2K wide; null if missing or unreadable. Any thread. */

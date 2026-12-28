@@ -51,9 +51,15 @@ final class MoonEphemeris {
     /** One series: coordinate (0 λ, 1 β, 2 r), power of t (−1 main problem), terms (6 doubles each). */
     private record Series(int coord, int power, double[] terms) {}
 
-    private static Series[] series;
+    private static volatile Series[] series;
 
-    private static synchronized Series[] series() {
+    /** The series, read on first use. (No lock once they are: {@link #segment} asks from several threads while it holds it.) */
+    private static Series[] series() {
+        Series[] s = series;
+        return s != null ? s : readSeries();
+    }
+
+    private static synchronized Series[] readSeries() {
         if (series != null) return series;
         Path f = Assets.path("moon", "elpmpp02.bin.gz");
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(
@@ -151,10 +157,11 @@ final class MoonEphemeris {
         double[] c = segments.get(k);
         if (c != null) return c;
         double[][] f = new double[CHEB_N][];
-        for (int j = 0; j < CHEB_N; j++) {
+        series();                                                       // read before the threads below need it
+        java.util.stream.IntStream.range(0, CHEB_N).parallel().forEach(j -> {
             double x = Math.cos(Math.PI * (j + 0.5) / CHEB_N);          // node in [−1, 1]
             f[j] = elp((k + 0.5 + 0.5 * x) * SEG_SEC, 0);
-        }
+        });
         c = new double[3 * CHEB_N];
         for (int n = 0; n < CHEB_N; n++)
             for (int j = 0; j < CHEB_N; j++) {

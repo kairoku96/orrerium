@@ -1324,11 +1324,17 @@ public final class LessonStudio extends JPanel {
     /** The last frame of the previous step's view while it dissolves into the new one, or null. */
     private BufferedImage fadeFrom;
 
+    /** How many of the screen's pixels the view was last drawn with for each of its own, across and down. */
+    private double screenX = 1, screenY = 1;
+
+    /** The view as it is, in the screen's own pixels: sharp, and quick to lay over the next one. */
     private BufferedImage snapshotCanvas() {
         int w = canvas.getWidth(), h = canvas.getHeight();
         if (w <= 0 || h <= 0) return null;
-        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        BufferedImage img = new BufferedImage((int) Math.ceil(w * screenX), (int) Math.ceil(h * screenY), BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
+        g.scale(screenX, screenY);
+        g.setClip(0, 0, w, h);
         canvas.paint(g);
         g.dispose();
         return img;
@@ -1337,6 +1343,8 @@ public final class LessonStudio extends JPanel {
     static double smooth(double x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
 
     void paintOverlay(Graphics2D g, int w, int h) {
+        AffineTransform at = g.getTransform();
+        if (at.getScaleX() > 0 && at.getScaleY() > 0) { screenX = at.getScaleX(); screenY = at.getScaleY(); }
         if (introRunning) { paintPresent(g, w, h); return; }    // the intro is the scene's alone
         double age = simT - stepShownT;
         BufferedImage from = fadeFrom;
@@ -1346,7 +1354,10 @@ public final class LessonStudio extends JPanel {
             else {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setComposite(AlphaComposite.SrcOver.derive(a));
-                g2.drawImage(from, 0, 0, null);
+                if (from.getWidth() == (int) Math.ceil(w * screenX) && from.getHeight() == (int) Math.ceil(h * screenY)) {
+                    g2.setTransform(new AffineTransform());
+                    g2.drawImage(from, (int) Math.round(at.getTranslateX()), (int) Math.round(at.getTranslateY()), null);
+                } else g2.drawImage(from, 0, 0, w, h, null);           // the view has changed size since
                 g2.dispose();
             }
         }
@@ -1583,8 +1594,9 @@ public final class LessonStudio extends JPanel {
 
     /** Per course and lesson, the titles of the steps done: seen, or for a check, answered right. */
     private final AppSettings progress = AppSettings.load(AppSettings.file("lessons.properties"), "Orrerium - lesson progress");
-    /** The head-less shot and alignment runs walk every step; they mustn't mark anything done. */
-    private static final boolean RECORD = System.getProperty("sss.lessonshot") == null && System.getProperty("sss.aligncheck") == null;
+    /** The head-less shot, alignment and benchmark runs walk every step; they mustn't mark anything done. */
+    private static final boolean RECORD = System.getProperty("sss.lessonshot") == null && System.getProperty("sss.aligncheck") == null
+            && System.getProperty("sss.bench") == null;
     private static final String SEP = " | ";
 
     private String progressKey(LessonDef L) { return courseCode() + "." + L.title; }

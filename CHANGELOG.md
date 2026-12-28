@@ -17,6 +17,7 @@ text becomes the GitHub release notes and the app's *What's new* window.
 
 ### Improved
 - The 3-D view's stars, Milky Way and orbit lines are drawn faster, which makes it much smoother on slower computers.
+- AST101 and AST221 lessons open faster, most of all the first one, and moving between steps is smoother, especially on sharp screens such as a MacBook's.
 - Stand on the Moon opens in about half the time: the shadows start out rough and sharpen shortly after.
 - Looking around in Sky from Earth is faster again, most of all at night, with the clock running, on slower computers.
 - Scenes with the Sun glaring past the edge of a planet or moon, such as the Earthrise film, stutter less on slower computers.

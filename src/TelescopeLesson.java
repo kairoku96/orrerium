@@ -135,6 +135,9 @@ final class TelescopeLesson extends LessonKit {
     }
 
     private BufferedImage img;
+    private double[] imgOf;          // what img shows, and its brightest point
+    private double imgMax;
+    private final Kept shown = new Kept(false);
 
     /** The pair as the telescope images it, square-root stretched, with the profile through both stars. */
     void imageInset(Graphics2D g, Rectangle b) { imageInset(g, b, false); }
@@ -147,26 +150,32 @@ final class TelescopeLesson extends LessonKit {
         if (img == null) img = new BufferedImage(N, N, BufferedImage.TYPE_INT_RGB);
         double ex = Math.sin(pa), ny = Math.cos(pa);     // companion offset direction (east = left, north = up)
         double ax = -0.5 * sep, bx = 0.5 * sep;           // primary and companion along the pair axis
-        double[] vals = new double[N * N];
-        double max = 0;
-        for (int j = 0; j < N; j++)
-            for (int i = 0; i < N; i++) {
-                double x = (i + 0.5 - N / 2.0) / N * fieldArc, y = (N / 2.0 - j - 0.5) / N * fieldArc;
-                double u = -x * ex + y * ny, w = x * ny + y * ex;     // along / across the pair axis (east is left)
-                double val = psf(Math.hypot(u - ax, w)) + ratio * psf(Math.hypot(u - bx, w));
-                vals[j * N + i] = val;
-                max = Math.max(max, val);
+        double[] of = {sep, pa, ratio, fieldArc, lambdaOverD(), strehl(), seeing()};
+        if (!java.util.Arrays.equals(of, imgOf)) {
+            double[] vals = new double[N * N];
+            double max = 0;
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++) {
+                    double x = (i + 0.5 - N / 2.0) / N * fieldArc, y = (N / 2.0 - j - 0.5) / N * fieldArc;
+                    double u = -x * ex + y * ny, w = x * ny + y * ex;     // along / across the pair axis (east is left)
+                    double val = psf(Math.hypot(u - ax, w)) + ratio * psf(Math.hypot(u - bx, w));
+                    vals[j * N + i] = val;
+                    max = Math.max(max, val);
+                }
+            for (int k = 0; k < N * N; k++) {
+                double q = Math.sqrt(vals[k] / max);
+                int r = (int) (255 * Math.min(1, q * 1.05)), gg = (int) (240 * q), bb = (int) (200 * q * q);
+                img.setRGB(k % N, k / N, (r << 16) | (gg << 8) | bb);
             }
-        for (int k = 0; k < N * N; k++) {
-            double q = Math.sqrt(vals[k] / max);
-            int r = (int) (255 * Math.min(1, q * 1.05)), gg = (int) (240 * q), bb = (int) (200 * q * q);
-            img.setRGB(k % N, k / N, (r << 16) | (gg << 8) | bb);
+            imgOf = of;
+            imgMax = max;
         }
+        double max = imgMax;
         int side = Math.min(b.width, b.height - 46);
         int x0 = b.x + (b.width - side) / 2, y0 = b.y + 2;
         Object oldI = g.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.drawImage(img, x0, y0, side, side, null);
+        if (side > 0) shown.draw(g, x0, y0, side, side, of, q -> q.drawImage(img, 0, 0, side, side, null));
         if (oldI != null) g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldI);
         if (plain) return;
         // Profile through both stars (linear intensity), drawn over the bottom of the image.
