@@ -34,6 +34,8 @@ text becomes the GitHub release notes and the app's *What's new* window.
 ### Fixed
 - The camera can no longer scroll into the Sun, or end up inside a planet or moon when you scroll or turn the view.
 - After the computer sleeps and wakes, the 3-D view and Stand on the Moon go on using the graphics card. Before, the 3-D view could stay slow, even after a restart, and the Moon could show only an error.
+- In Sky from Earth, a lunar eclipse now shows: Earth's shadow crosses the Moon and turns it a dim copper red, while the moonlit sky darkens and the stars come out.
+- In Sky from Earth, the Moon and planets no longer show as dark discs on a bright sky: by day the dark side of the Moon disappears into the blue and its sunlit side is pale, a low Moon turns orange, and at dusk even a thin crescent shows, with the rest of the Moon faintly lit by earthshine.
 
 ## [1.1.0] - 2026-12-15
 
