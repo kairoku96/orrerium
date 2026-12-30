@@ -8,8 +8,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not m or not os.path.isfile(path): return super().do_GET()
         size = os.path.getsize(path)
         a, b = m.groups()
-        start = int(a) if a else max(0, size - int(b))
-        end = min(size, int(b) + 1) if a and b else size
+        if not a: return self.send_error(501, "Unsupported client range")      # "the last b bytes": GitHub's says this
+        start = int(a)
+        end = min(size, int(b) + 1) if b else size
         if start >= end: return self.send_error(416)
         self.send_response(206)
         self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")

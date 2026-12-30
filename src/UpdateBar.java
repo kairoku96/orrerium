@@ -11,17 +11,19 @@ import java.util.function.BooleanSupplier;
  * interrupted; whatever is answered, a downloaded update goes in when the app closes.
  */
 final class UpdateBar extends JPanel {
-    private static final long DAY_MS = 24 * 3600 * 1000L;
-
     private final JFrame frame;
     /** Leaves the app the usual way (settings saved); {@link #beforeExit} runs as part of it. */
     private final Runnable quit;
-    /** What the updater itself remembers: when it last looked, and the version that ran last. */
+    /** What the updater itself remembers: the version that ran last. */
     private final AppSettings memory = AppSettings.load(AppSettings.file("updates.properties"), "Orrerium - updates");
     boolean automatic = true;
 
     private Updater.Ready ready;
     private boolean restart, dismissed, busy;
+    /** The user asked for the update being fetched, so the strip shows how far it is. */
+    private boolean watched;
+    private String fetching;
+    private final JLabel progress = new JLabel();
 
     UpdateBar(JFrame frame, Runnable quit, BooleanSupplier uiShown) {
         super(new FlowLayout(FlowLayout.CENTER, 10, 4));
@@ -30,12 +32,12 @@ final class UpdateBar extends JPanel {
         setBackground(new Color(52, 92, 168));
         setVisible(false);
         new Timer(500, _ -> {
-            boolean show = ready != null && !dismissed && uiShown.getAsBoolean();
+            boolean show = (ready != null ? !dismissed : watched && fetching != null) && uiShown.getAsBoolean();
             if (show != isVisible()) { setVisible(show); frame.revalidate(); }
         }).start();
     }
 
-    /** Once the window is up: shows what an update brought, then looks for the next one. */
+    /** Once the window is up: shows what an update brought, then looks for the next one, at every launch. */
     void start() {
         // A copy older than the updater left settings behind but no version: those were 1.1.0 or less.
         String last = memory.get("version", java.nio.file.Files.exists(AppSettings.file()) ? "1.1.0" : null), now = Updater.version();
@@ -47,10 +49,9 @@ final class UpdateBar extends JPanel {
             if (!now.equals(last)) { memory.put("version", now); memory.save(); }
         }
         if (!Updater.available()) return;
-        Thread.ofPlatform().daemon().name("update-cleanup").start(Updater::cleanUp);
-        later(8000, () -> {              // after the first views have loaded
-            long since = System.currentTimeMillis() - (long) memory.getDouble("checked", 0);
-            if (automatic && (since < 0 || since > DAY_MS)) check(false);
+        Thread.ofPlatform().daemon().name("update-cleanup").start(() -> {
+            Updater.cleanUp();                                    // first: it empties the folder an update is put together in
+            SwingUtilities.invokeLater(() -> { if (automatic) check(false); });
         });
     }
 
@@ -67,26 +68,48 @@ final class UpdateBar extends JPanel {
             return;
         }
         if (ready != null) { dismissed = false; return; }
-        if (busy) { if (asked) say("Already looking for an update. If there is one, it is being downloaded."); return; }
+        if (busy) { watched |= asked; return; }
         busy = true;
+        watched = asked;
         if (asked) frame.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         Thread.ofPlatform().daemon().name("update-check").priority(Thread.MIN_PRIORITY).start(() -> {
             Updater.Ready found = null;
             Exception error = null;
-            try { found = Updater.prepare(); } catch (Exception e) { error = e; }
+            try {
+                Updater.Release rel = Updater.look();
+                if (rel != null) {
+                    SwingUtilities.invokeLater(() -> fetching(rel.version()));
+                    int[] shown = {-1};
+                    found = Updater.prepare(rel, p -> {
+                        synchronized (shown) { if (p <= shown[0]) return; shown[0] = p; }
+                        SwingUtilities.invokeLater(() -> progress.setText(p < 100 ? "Downloading Orrerium " + rel.version() + "\u2026 " + p + "%"
+                                : "Checking Orrerium " + rel.version() + "\u2026"));
+                    });
+                }
+            } catch (Exception e) { error = e; }
             Updater.Ready r = found;
             Exception failed = error;
             SwingUtilities.invokeLater(() -> {
                 busy = false;
+                fetching = null;
                 frame.setCursor(Cursor.getDefaultCursor());
-                if (failed == null) { memory.put("checked", (double) System.currentTimeMillis()); memory.save(); }
                 if (r != null) offer(r);
                 else if (failed != null) {
                     System.err.println("Update check: " + failed);
-                    if (asked) sayFailed(failed);
-                } else if (asked) say("Orrerium " + Updater.version() + " is the newest version.");
+                    if (watched) sayFailed(failed);
+                } else if (watched) say("Orrerium " + Updater.version() + " is the newest version.");
             });
         });
+    }
+
+    /** There is a new version, and it is on its way. */
+    private void fetching(String version) {
+        fetching = version;
+        frame.setCursor(Cursor.getDefaultCursor());
+        progress.setText("Downloading Orrerium " + version + "\u2026");
+        progress.setForeground(Color.WHITE);
+        removeAll();
+        add(progress);
     }
 
     private void offer(Updater.Ready r) {

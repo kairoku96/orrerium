@@ -64,17 +64,39 @@ update() {
     grep -q "is up to date" "$T/second.log" || fail "the new version did not start"
 }
 
+# Remove the installed copy, as Windows' list of apps does.
+uninstall() {
+    # Windows Installer's own list: where the uninstall entry is in the registry depends on the account.
+    powershell.exe -NoProfile -Command '
+        $get = [Reflection.BindingFlags]::GetProperty
+        $msi = New-Object -ComObject WindowsInstaller.Installer
+        $found = 0
+        foreach ($p in $msi.GetType().InvokeMember("ProductsEx", $get, $null, $msi, @("", "", 7))) {
+            try { $name = $p.GetType().InvokeMember("InstallProperty", $get, $null, $p, @("ProductName")) } catch { continue }
+            if ($name -ne "Orrerium") { continue }
+            $found++
+            $code = $p.GetType().InvokeMember("ProductCode", $get, $null, $p, $null)
+            $run = Start-Process msiexec -ArgumentList "/x", $code, "/qn", "/norestart" -Wait -PassThru
+            if ($run.ExitCode -notin 0, 3010) { Write-Host "msiexec /x ended with $($run.ExitCode)"; exit 1 }
+        }
+        if ($found -eq 0) { Write-Host "Windows Installer lists no Orrerium"; exit 1 }
+        exit 0' || fail "uninstalling"
+}
+
 if [ "$OS" = mac ]; then
     say "macOS: the .app"
     mkdir "$T/My Apps"
     M="$(mktemp -d)"
     hdiutil attach -nobrowse -readonly -mountpoint "$M" "$T"/new/*.dmg >/dev/null
     ditto "$M/Orrerium.app" "$T/My Apps/Orrerium.app"
+    mkdir "$T/reference"; ditto "$M/Orrerium.app" "$T/reference/Orrerium.app"
     hdiutil detach "$M" >/dev/null
     make_old "$T/My Apps/Orrerium.app/Contents/app/Orrerium.cfg"
     codesign --force --deep --sign - "$T/My Apps/Orrerium.app"      # the edit broke the seal
     update "$T/My Apps/Orrerium.app/Contents/MacOS/Orrerium" "$T/My Apps/Orrerium.app/Contents/app/Orrerium.cfg" "$T/home" now
     codesign --verify --deep --strict "$T/My Apps/Orrerium.app" || fail "signature"
+    if ls "$T/home/.orrerium/updates/"*.dmg >/dev/null 2>&1; then fail "it downloaded all of the new version, not only what changed"; fi
+    diff -r "$T/My Apps/Orrerium.app" "$T/reference/Orrerium.app" || fail "it is not the same as the new version"
     [ "$(ls -A "$T/My Apps")" = Orrerium.app ] || fail "left behind: $(ls -A "$T/My Apps")"
 else
     say "Windows: the portable copy"
@@ -95,26 +117,18 @@ else
         # The upgrade is the installer's work, so this needs a real older installer.
         APP_VERSION=$OLD ./package.sh > "$T/package.log" 2>&1 || { tail -n 20 "$T/package.log"; fail "packaging $OLD"; }
         cp "build/package/dist/Orrerium-$OLD-setup.exe" "$T/old/"
-        A="$T/Installed"
-        MSYS2_ARG_CONV_EXCL='*' "$T/old/Orrerium-$OLD-setup.exe" /qn /norestart "INSTALLDIR=$(cygpath -w "$A")" || fail "installing $OLD"
-        update "$A/Orrerium.exe" "$A/app/Orrerium.cfg" "$T/home-installed" now
-        say "removing it again"
-        # Windows Installer's own list: where the uninstall entry is in the registry depends on the account.
-        powershell.exe -NoProfile -Command '
-            $get = [Reflection.BindingFlags]::GetProperty
-            $msi = New-Object -ComObject WindowsInstaller.Installer
-            $found = 0
-            foreach ($p in $msi.GetType().InvokeMember("ProductsEx", $get, $null, $msi, @("", "", 7))) {
-                try { $name = $p.GetType().InvokeMember("InstallProperty", $get, $null, $p, @("ProductName")) } catch { continue }
-                if ($name -ne "Orrerium") { continue }
-                $found++
-                $code = $p.GetType().InvokeMember("ProductCode", $get, $null, $p, $null)
-                $run = Start-Process msiexec -ArgumentList "/x", $code, "/qn", "/norestart" -Wait -PassThru
-                if ($run.ExitCode -notin 0, 3010) { Write-Host "msiexec /x ended with $($run.ExitCode)"; exit 1 }
-            }
-            if ($found -eq 0) { Write-Host "Windows Installer lists no Orrerium"; exit 1 }
-            exit 0' || fail "uninstalling"
-        [ ! -e "$A/Orrerium.exe" ] || fail "it was not uninstalled"
+        # First by the changed files; then, as if the release had no zip, by the new installer.
+        for WAY in changes installer; do
+            A="$T/Installed-$WAY"; H="$T/home-$WAY"
+            if [ $WAY = installer ]; then sed -i '/^windows-portable/d' "$T/new/latest.properties"; fi
+            MSYS2_ARG_CONV_EXCL='*' "$T/old/Orrerium-$OLD-setup.exe" /qn /norestart "INSTALLDIR=$(cygpath -w "$A")" || fail "installing $OLD"
+            update "$A/Orrerium.exe" "$A/app/Orrerium.cfg" "$H" now
+            [ ! -e "$A/portable.txt" ] || fail "the installed copy became a portable one"
+            if [ $WAY = changes ] && grep -q "installed .*setup.exe" "$H/.orrerium/updates/update.log"; then fail "it ran the whole installer"; fi
+            say "removing it again"
+            uninstall
+            [ ! -e "$A/app" ] && [ ! -e "$A/Orrerium.exe" ] || fail "uninstalling left: $(ls -A "$A")"
+        done
     fi
 fi
 say "updates from $OLD to $NEW work"

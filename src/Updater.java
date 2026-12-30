@@ -16,21 +16,24 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
  * Updates a packaged copy of the app from its GitHub releases, which {@code publish.ps1} and the
- * Packages workflow make. {@link #prepare} reads the newest release's {@code latest.properties},
- * downloads this copy's installer (going on where an earlier try stopped) and checks its SHA-256, or for a
- * portable copy only the files that changed ({@link ZipParts}); {@link #applyOnExit} then starts a small
- * script that waits for the app to close and puts the new version in place:
+ * Packages workflow make. {@link #look} reads the newest release's {@code latest.properties}; {@link #prepare}
+ * then fetches only the files that changed ({@link ZipParts}) from the release's zip of the app. If that
+ * can't be done it downloads this copy's whole installer (going on where an earlier try stopped) and checks
+ * its SHA-256. {@link #applyOnExit} then starts a small script that waits for the app to close and puts the
+ * new version in place:
  * <ul>
- *   <li>Windows, installed: runs the new setup .exe, which upgrades the old version;</li>
- *   <li>Windows, portable (has {@code portable.txt}): replaces the app's own files in its folder;</li>
- *   <li>macOS: replaces the .app bundle with the one in the .dmg.</li>
+ *   <li>Windows: replaces the app's own files in its folder. In an installed copy (no {@code portable.txt})
+ *       that is safe for the installer too: a later setup .exe, or uninstalling, clears the whole folder.
+ *       With the whole installer, it runs that instead;</li>
+ *   <li>macOS: replaces the .app bundle.</li>
  * </ul>
- * The last two first run the new copy's self-test, and keep the old files until the new version has
+ * All but the setup .exe first run the new copy's self-test, and keep the old files until the new version has
  * started ({@link #cleanUp}). Run from source there is nothing to replace, so {@link #available} is false.
  *
  * <p>{@code -Dsss.update=now} (or {@code restart}) updates without a window, for
@@ -73,35 +76,43 @@ final class Updater {
 
     // ---- Finding and fetching ----------------------------------------------------------------------
 
-    /**
-     * Downloads and checks the newest release if it is newer than this copy; null if it isn't.
-     * Slow (tens of MB): call it off the event thread.
-     */
-    static Ready prepare() throws Exception {
-        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL).build()) {
-            String base = System.getProperty("sss.update.url");
-            HttpResponse<String> r = http.send(request(base != null ? base + "/latest.properties"
-                    : RELEASES + "/latest/download/latest.properties"), HttpResponse.BodyHandlers.ofString());
+    /** Another folder or server to read the release from, in tests; null for GitHub. */
+    private static String base() { return System.getProperty("sss.update.url"); }
+
+    private static HttpClient client() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).followRedirects(HttpClient.Redirect.NORMAL).build();
+    }
+
+    /** The newest release if it is newer than this copy; null if it isn't. One small file, but call it off the event thread. */
+    static Release look() throws Exception {
+        try (HttpClient http = client()) {
+            HttpResponse<String> r = http.send(ask(base() != null ? base() + "/latest.properties"
+                    : RELEASES + "/latest/download/latest.properties").timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
             if (r.statusCode() == 404) return null;                    // nothing released yet
             if (r.statusCode() != 200) throw new IOException("the release list answered " + r.statusCode());
             Properties latest = new Properties();
             latest.load(new java.io.StringReader(r.body()));
-            Release rel = Release.of(latest, key());
-            if (Changelog.compareVersions(rel.version(), version()) <= 0) return null;
+            Release rel = Release.of(latest, key(), zipKey());
+            return Changelog.compareVersions(rel.version(), version()) <= 0 ? null : rel;
+        }
+    }
 
-            boolean swap = MAC || portable();
-            if (swap && !Files.isWritable(staging().getParent()))
+    /** Fetches and checks {@code rel}, telling {@code percent} how far it is. Call it off the event thread. */
+    static synchronized Ready prepare(Release rel, IntConsumer percent) throws Exception {
+        if (!alone()) throw new CannotUpdate("Another Orrerium window is already getting the update.");
+        try (HttpClient http = client()) {
+            boolean swap = MAC || portable(), writable = Files.isWritable(staging().getParent());
+            if (swap && !writable)
                 throw new CannotUpdate("Orrerium " + rel.version() + " is out, but this copy is in a folder it can't change.");
             Files.createDirectories(downloads());
             Path file = downloads().resolve(rel.file());
-            String url = (base != null ? base : RELEASES + "/download/v" + rel.version()) + "/" + rel.file();
+            String from = (base() != null ? base() : RELEASES + "/download/v" + rel.version()) + "/";
             boolean had = Files.isRegularFile(file) && sha256(file).equals(rel.sha256());
-            if (!had && WINDOWS && swap) {
-                Path app = stageChanges(http, url);
+            if (!had && writable && rel.zip() != null) {
+                Path app = stageChanges(http, from + rel.zip(), rel.zipSize(), percent);
                 if (app != null) return new Ready(rel.version(), app);
             }
-            if (!had) download(http, url, file, rel.sha256());
+            if (!had) download(http, from + rel.file(), file, rel.sha256(), percent);
             return new Ready(rel.version(), swap ? stage(file) : file);
         }
     }
@@ -110,7 +121,7 @@ final class Updater {
      * Download {@code url} to {@code file} and check it. What arrives is kept beside it until it is
      * all there: a lost connection, or quitting the app, only holds it up.
      */
-    static void download(HttpClient http, String url, Path file, String sha256) throws Exception {
+    static void download(HttpClient http, String url, Path file, String sha256, IntConsumer percent) throws Exception {
         Path part = file.resolveSibling(file.getFileName() + ".part");
         boolean whole = !Files.exists(part);                       // nothing in it is from an earlier try
         for (int failed = 0; ; ) {
@@ -123,7 +134,15 @@ final class Updater {
                     boolean more = d.statusCode() == 206 && d.headers().firstValue("Content-Range").orElse("").startsWith("bytes " + have + "-");
                     if (more || d.statusCode() == 200) {
                         try (var out = Files.newOutputStream(part, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                                more ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) { in.transferTo(out); }
+                                more ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING)) {
+                            long got = more ? have : 0, all = got + d.headers().firstValueAsLong("Content-Length").orElse(0);
+                            byte[] b = new byte[1 << 16];
+                            for (int n; (n = in.read(b)) >= 0; ) {
+                                out.write(b, 0, n);
+                                got += n;
+                                if (all > 0) percent.accept((int) Math.min(100, 100 * got / all));
+                            }
+                        }
                     } else if (d.statusCode() != 416)              // (416: there is no more)
                         throw new CannotFetch("the download answered " + d.statusCode());
                 }
@@ -150,14 +169,17 @@ final class Updater {
     }
 
     /** The new version put together from this copy's files and the few that changed; null if the whole has to be downloaded. */
-    private static Path stageChanges(HttpClient http, String url) throws Exception {
+    private static Path stageChanges(HttpClient http, String url, long size, IntConsumer percent) throws Exception {
         try {
             emptyStaging();
-            ZipParts z = new ZipParts(http, () -> ask(url));
-            if (!z.unpack(appRoot(), "Orrerium/", staging())) return null;
-            Path app = staging().resolve("Orrerium");
-            run(120, app.resolve("Orrerium.exe").toString());
-            System.out.println("Downloaded " + (z.received + 1023) / 1024 + " KB of changes");
+            String name = WINDOWS ? "Orrerium" : "Orrerium.app";
+            ZipParts z = new ZipParts(http, () -> ask(url), size, percent);
+            if (!z.unpack(appRoot(), name + "/", staging())) return null;
+            Path app = staging().resolve(name);
+            if (MAC) run(120, "/usr/bin/codesign", "--verify", "--deep", "--strict", app.toString());
+            else if (!portable()) Files.deleteIfExists(app.resolve("portable.txt"));      // the zip is the portable copy's
+            run(120, app.resolve(WINDOWS ? "Orrerium.exe" : "Contents/MacOS/Orrerium").toString());
+            System.out.println("Downloaded " + (z.received() + 1023) / 1024 + " KB of changes");
             return app;
         } catch (IOException e) {
             System.err.println("Updating by parts: " + e);
@@ -177,18 +199,26 @@ final class Updater {
         return System.getProperty("os.arch").equals("aarch64") ? "mac-arm64" : "mac-x64";
     }
 
-    /** One installer of a release. The names end up in paths and URLs, so only plain ones are taken. */
-    record Release(String version, String file, String sha256) {
-        static Release of(Properties p, String key) throws IOException {
+    /** This copy's app as a zip, to fetch only the changes from: its entry in {@code latest.properties}. */
+    private static String zipKey() { return WINDOWS ? "windows-portable" : key() + "-zip"; }
+
+    /**
+     * One installer of a release, and the zip of the same app (null if it has none). The names end up
+     * in paths and URLs, so only plain ones are taken.
+     */
+    record Release(String version, String file, String sha256, String zip, long zipSize) {
+        private static final String NAME = "[A-Za-z0-9][A-Za-z0-9._-]*";
+
+        static Release of(Properties p, String key, String zipKey) throws IOException {
             String v = p.getProperty("version", ""), f = p.getProperty(key + ".file", ""),
                     sha = p.getProperty(key + ".sha256", "").toLowerCase(Locale.ROOT);
-            if (!v.matches("\\d{1,6}(\\.\\d{1,6}){0,3}") || !f.matches("[A-Za-z0-9][A-Za-z0-9._-]*") || !sha.matches("[0-9a-f]{64}"))
+            if (!v.matches("\\d{1,6}(\\.\\d{1,6}){0,3}") || !f.matches(NAME) || !sha.matches("[0-9a-f]{64}"))
                 throw new IOException("the release has no usable " + key + " entry");
-            return new Release(v, f, sha);
+            String zip = p.getProperty(zipKey + ".file", ""), size = p.getProperty(zipKey + ".size", "");
+            boolean parts = zip.matches(NAME) && size.matches("[1-9]\\d{0,11}");
+            return new Release(v, f, sha, parts ? zip : null, parts ? Long.parseLong(size) : 0);
         }
     }
-
-    private static HttpRequest request(String url) { return ask(url).build(); }
 
     private static HttpRequest.Builder ask(String url) {
         return HttpRequest.newBuilder(URI.create(url)).header("User-Agent", "Orrerium").timeout(Duration.ofSeconds(30));
@@ -271,8 +301,9 @@ final class Updater {
      * After an update: removes the replaced files, now that the new version has started, and old
      * downloads. The names are exactly those {@link #applyOnExit}'s scripts leave behind.
      */
-    static void cleanUp() {
+    static synchronized void cleanUp() {
         try {
+            if (!alone()) return;                               // the update there is another window's
             deleteTree(staging());
             if (WINDOWS) for (String n : APP_FILES) deleteTree(appRoot().resolve(n + ".old"));
             else deleteTree(appRoot().resolveSibling(".Orrerium.app.old"));
@@ -286,6 +317,18 @@ final class Updater {
         } catch (Exception e) {
             System.err.println("Update clean-up: " + e);        // tried again at the next start
         }
+    }
+
+    private static java.nio.channels.FileLock lock;
+
+    /** Whether the update folders are this process's to change: the first window has them until it closes. */
+    private static boolean alone() throws IOException {
+        if (lock != null) return true;
+        Files.createDirectories(downloads());
+        var c = java.nio.channels.FileChannel.open(downloads().resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        lock = c.tryLock();
+        if (lock == null) c.close();
+        return lock != null;
     }
 
     private static void deleteTree(Path root) throws IOException {
@@ -313,7 +356,8 @@ final class Updater {
         if (!available()) { System.out.println("Not a packaged copy: nothing to update"); return false; }
         cleanUp();
         try {
-            Ready r = prepare();
+            Release rel = look();
+            Ready r = rel == null ? null : prepare(rel, _ -> { });
             System.out.println(r == null ? "Orrerium " + version() + " is up to date" : "Installing Orrerium " + r.version());
             if (r != null) applyOnExit(r, restart);
             return true;
@@ -367,6 +411,13 @@ final class Updater {
                         }
                         throw
                     }
+                    # An installed copy: the version Windows shows in its list of apps.
+                    if (-not (Test-Path -LiteralPath (Join-Path $Root 'portable.txt'))) { try {
+                        $ver = (Select-String -LiteralPath (Join-Path $Root 'app\\Orrerium.cfg') -Pattern 'app-version=([0-9.]+)').Matches[0].Groups[1].Value
+                        Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue |
+                            Where-Object { $_.GetValue('DisplayName') -eq 'Orrerium' -and $_.GetValue('WindowsInstaller') -eq 1 } |
+                            Set-ItemProperty -Name DisplayVersion -Value $ver
+                    } catch { Log "the list of apps still shows the old version: $_" } }
                 }
                 Log "installed $New"
             } catch { Log "update failed, the old version stays: $_" }

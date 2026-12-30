@@ -22,7 +22,7 @@ text becomes the GitHub release notes and the app's *What's new* window.
 - Looking around in Sky from Earth is faster again, most of all at night, with the clock running, on slower computers.
 - Scenes with the Sun glaring past the edge of a planet or moon, such as the Earthrise film, stutter less on slower computers.
 - Cinema is much smoother in a maximised window, where every frame used to be drawn twice, and when the Sun shines into the picture.
-- An update whose download is interrupted goes on from where it stopped, and the portable Windows version downloads only the files that changed.
+- Updates are much quicker, on Mac and Windows: the app downloads only the files that changed, usually a few MB instead of 130. It looks for a new version every time you open it, and Check for updates answers at once and shows how far the download is.
 
 ### Fixed
 - Saturn's rings, and their shadow on the planet, are smooth: thin gaps are unbroken lines instead of rows of dots.

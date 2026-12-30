@@ -110,9 +110,10 @@ natives, FlatLaf and the `assets/` folder, so nothing else needs installing (Pyt
 only needed for the coding lesson's cells). Download it from the
 [newest release](https://github.com/kairoku96/orrerium/releases/latest), or build it yourself (below).
 
-**Updates.** From version 1.2.0 on, the app updates itself. Once a day at most it asks GitHub for a
-newer version, downloads it in the background and checks its SHA-256, then offers *Restart now* or
-*Later* (it goes in when you close the app). Lessons and cinematics are never interrupted. **Help**
+**Updates.** From version 1.2.0 on, the app updates itself. Each time it opens it asks GitHub for
+a newer version, downloads the files that changed in the background (the whole installer if that
+can't be done) and checks them, then offers *Restart now* or *Later* (it goes in when you close the
+app). Lessons and cinematics are never interrupted. **Help**
 has *What's new*, *Check for updates* and the switch *Update automatically*. Versions before 1.2.0
 have no updater: install the newest release over them once.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Package Orrerium for the OS it runs on, into build/package/dist/:
-#   macOS    Orrerium.app, then Orrerium-<version>-MacOS-AppleSilicon.dmg (or -MacOS-Intel.dmg) holding it
+#   macOS    Orrerium.app, then Orrerium-<version>-MacOS-AppleSilicon.dmg (or -MacOS-Intel.dmg) holding it,
+#            and the same app in a -update.zip, for copies that update themselves
 #   Windows  Orrerium\ (Orrerium.exe + app\ + runtime\), then Orrerium-<version>-setup.exe
 #            (a per-user installer, needs the WiX Toolset) and Orrerium-<version>-windows-x64.zip
 # The app carries its own trimmed Java runtime (jlink), the JOGL/GlueGen jars with this
@@ -307,4 +308,15 @@ if [ ${#NOTARY_ARGS[@]} -gt 0 ]; then
     xcrun stapler staple "$DMG"
 fi
 
+# ---- Zip for updates ---------------------------------------------------------------------------
+# The app exactly as in the .dmg. The updater fetches only the files that changed from it, which it
+# can't do from a .dmg. Not meant for people to download.
+UPDATE_ZIP="${DMG%.dmg}-update.zip"
+say "zipping the app for updates"
+MOUNT="$(mktemp -d)"
+hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$DMG" >/dev/null
+(cd "$MOUNT" && zip -qryX "$UPDATE_ZIP" "$APP_NAME.app") || { hdiutil detach "$MOUNT" >/dev/null; die "could not zip the app"; }
+hdiutil detach "$MOUNT" >/dev/null
+
 say "done: $DMG"
+say "      $UPDATE_ZIP"

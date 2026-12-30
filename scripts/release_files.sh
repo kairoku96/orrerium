@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Write the two files a release needs beside its installers:
 #   latest.properties   what the app's updater (src/Updater.java) reads: the version, and each
-#                       installer's name, size and SHA-256
+#                       installer's (and update zip's) name, size and SHA-256
 #   release-notes.md    this version's section of CHANGELOG.md
 #
 # Usage: scripts/release_files.sh <version> <folder with the installers> [--allow-missing]
@@ -26,6 +26,9 @@ add windows-setup    "Orrerium-$V-setup.exe"
 add windows-portable "Orrerium-$V-windows-x64.zip"
 add mac-arm64        "Orrerium-$V-MacOS-AppleSilicon.dmg"
 add mac-x64          "Orrerium-$V-MacOS-Intel.dmg"
+# The same apps as in the .dmg files: a copy that updates itself fetches only the changed files from these.
+add mac-arm64-zip    "Orrerium-$V-MacOS-AppleSilicon-update.zip"
+add mac-x64-zip      "Orrerium-$V-MacOS-Intel-update.zip"
 
 tr -d '\r' < "$HERE/CHANGELOG.md" | awk -v h="## [$V]" '
     index($0, h) == 1 { on = 1; next }

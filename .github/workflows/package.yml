@@ -1,5 +1,6 @@
 # Build the Orrerium installers with package.sh and upload them as workflow artifacts:
-#   macOS    Orrerium-<version>-MacOS-AppleSilicon.dmg and -MacOS-Intel.dmg (one per runner)
+#   macOS    Orrerium-<version>-MacOS-AppleSilicon.dmg and -MacOS-Intel.dmg (one per runner),
+#            each with an -update.zip that installed copies fetch changes from
 #   Windows  Orrerium-<version>-setup.exe (per-user installer) and -windows-x64.zip (portable)
 #
 # Runs by hand (Actions > Packages > Run workflow), on v* tags, and on pull requests that touch
@@ -104,7 +105,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Orrerium-${{ env.APP_VERSION }}-MacOS-${{ runner.arch == 'ARM64' && 'AppleSilicon' || 'Intel' }}
-          path: build/package/dist/*.dmg
+          path: |
+            build/package/dist/*.dmg
+            build/package/dist/*-update.zip
           if-no-files-found: error
 
       - name: Update an older build to this one
